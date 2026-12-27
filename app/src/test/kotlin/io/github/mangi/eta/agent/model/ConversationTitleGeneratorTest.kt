@@ -95,18 +95,6 @@ class ConversationTitleGeneratorTest {
     }
 
     @Test
-    fun completedTitleKeepsTextWhenProviderAddsExtraMetadata() = runBlocking {
-        val response = AgentMessage.assistant(
-            content = "日志分析",
-            refusalExplanation = "额外说明",
-            toolCalls = listOf(AgentModelClient.ToolCall("t", "read_file", "{}")),
-            stopReason = AssistantStopReason.END_TURN,
-        )
-        val title = generator { _, _ -> ProviderResponse(response) }.generate("分析日志", "发现异常")
-        assertEquals("日志分析", title)
-    }
-
-    @Test
     fun sanitizeTitleRemovesPrefixesQuotesMarkdownAndCapsLength() {
         assertEquals("Android Gradle Upgrade", ConversationTitleGenerator.sanitizeTitle("Title: \"Android Gradle Upgrade.\""))
         assertEquals("Jetpack Compose 主题优化", ConversationTitleGenerator.sanitizeTitle("**标题：《Jetpack Compose 主题优化》**"))

@@ -93,7 +93,7 @@ internal fun InputPredictionSettingsScreen(
         modelTitle = stringResource(R.string.input_prediction_model),
         automaticEffortLabel = stringResource(R.string.input_prediction_follow_conversation),
         noteText = stringResource(R.string.input_prediction_note),
-        showNormalizedEffort = true,
+        preserveEffortOnModelChange = true,
     ) { enabled, modelId, effort ->
         RuntimeConfigRepository.setInputPredictionSettings(
             settings.copy(enabled = enabled, modelId = modelId, reasoningEffort = effort?.wireValue),
@@ -114,7 +114,7 @@ private fun ConversationModelSettingsScreen(
     modelTitle: String,
     automaticEffortLabel: String,
     noteText: String,
-    showNormalizedEffort: Boolean = false,
+    preserveEffortOnModelChange: Boolean = false,
     onChange: suspend (Boolean, String?, ReasoningEffort?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -154,13 +154,19 @@ private fun ConversationModelSettingsScreen(
             }
         }
     }
-    val displayedEffort = if (showNormalizedEffort && effort != null) effectiveCapabilities?.normalize(effort) else effort
+    val displayedEffort = if (preserveEffortOnModelChange && effort != null) {
+        effectiveCapabilities?.normalize(effort)
+    } else effort
     val selectedEffortIndex = effortOptions.indexOf(displayedEffort).coerceAtLeast(0)
 
     var showModelSheet by remember { mutableStateOf(false) }
 
-    val onSelectModel: (String?) -> Unit = { nextId ->
+    fun selectModel(nextId: String?) {
         showModelSheet = false
+        if (preserveEffortOnModelChange) {
+            if (nextId != modelId) scope.launch { onChange(enabled, nextId, effort) }
+            return
+        }
         val nextTarget = providers.enabledModel(nextId) ?: providers.enabledModel(primaryModelId)
         val nextCapabilities = nextTarget?.let { (provider, model) ->
             RuntimeConfigRepository.reasoningCapabilities(provider, model)
@@ -190,7 +196,7 @@ private fun ConversationModelSettingsScreen(
                     selectedSecondaryModelId = resolvedCustom?.model?.id,
                     followTitle = followTitle,
                     followSubtitle = followSubtitle,
-                    onSelectModel = onSelectModel,
+                    onSelectModel = ::selectModel,
                 )
             }
         },

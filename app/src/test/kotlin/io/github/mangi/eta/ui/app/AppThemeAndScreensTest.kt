@@ -55,14 +55,21 @@ import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
 import io.github.mangi.eta.agent.overlay.ui.AgentResultCard
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
+import io.github.mangi.eta.data.model.InputPredictionSettings
+import io.github.mangi.eta.data.model.Model
+import io.github.mangi.eta.data.model.ModelReasoningCapabilities
+import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
+import io.github.mangi.eta.data.repository.ProviderRepository
+import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.components.chat.AgentChatInputBar
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.ComposerCallbacks
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
+import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.AgentSkillsUiState
 import io.github.mangi.eta.ui.model.AgentToolsUiState
@@ -106,7 +113,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -398,6 +407,86 @@ class AppThemeAndScreensTest {
             assertEquals(0, submits)
         } finally {
             controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h860dp-xxhdpi")
+    fun predictionModelSelectionPreservesThePreferredEffort() = runBlocking {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        val activity = controller.get()
+        val looper = shadowOf(Looper.getMainLooper())
+        val frameClock = BroadcastFrameClock()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + frameClock)
+        val recomposer = Recomposer(scope.coroutineContext)
+        val limited = Model(
+            id = "limited", modelId = "limited", displayName = "Limited",
+            reasoningCapabilities = ModelReasoningCapabilities(supportedEfforts = listOf(ReasoningEffort.MEDIUM)),
+        )
+        val full = Model(
+            id = "full", modelId = "full", displayName = "Full",
+            reasoningCapabilities = ModelReasoningCapabilities(supportedEfforts = listOf(ReasoningEffort.HIGH)),
+        )
+        val initial = InputPredictionSettings(reasoningEffort = ReasoningEffort.HIGH.wireValue)
+        val original = RuntimeConfigRepository.inputPredictionSettingsFlow().first()
+        val provider = ProviderRepository.addProvider(
+            OpenAiCompatibleProviderSetting(
+                id = "prediction-picker", name = "Test", baseUrl = "https://example.invalid/v1", apiKey = "test",
+                models = listOf(limited, full),
+            ),
+        )
+        val picker = AgentModelPickerProjector.project(listOf(provider), provider.id, limited.id)
+        fun awaitScreen(condition: () -> Boolean) {
+            repeat(60) {
+                Snapshot.sendApplyNotifications()
+                looper.idleFor(Duration.ofMillis(50))
+                frameClock.sendFrame(SystemClock.uptimeMillis() * 1_000_000L)
+                forceLayoutTree(activity.window.decorView)
+                measureAndLayoutActivity(activity)
+                looper.idle()
+                if (condition()) return
+            }
+            error("预测设置页未更新")
+        }
+        fun option(label: String) = collectSemanticsNodes(activity.window.decorView, merged = true).firstOrNull { node ->
+            node.config.contains(SemanticsActions.OnClick) &&
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true
+        }
+        fun press(label: String) {
+            val node = checkNotNull(option(label)) { label }
+            assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
+        }
+        val follow = activity.getString(R.string.conversation_title_settings_follow_conversation)
+        suspend fun select(label: String, expectedId: String?, displayedEffort: ReasoningEffort) {
+            press(activity.getString(R.string.input_prediction_model))
+            awaitScreen { option(label) != null }
+            press(label)
+            awaitScreen { option(follow) == null }
+            val saved = RuntimeConfigRepository.inputPredictionSettingsFlow().first()
+            assertEquals(initial.copy(modelId = expectedId), saved)
+            awaitScreen { option(displayedEffort.displayName) != null }
+        }
+        try {
+            RuntimeConfigRepository.setInputPredictionSettings(initial)
+            scope.launch { recomposer.runRecomposeAndApplyChanges() }
+            val view = ComposeView(activity)
+            view.setParentCompositionContext(recomposer)
+            view.setContent {
+                AgentAppTheme(appearance = AppearanceSettings(), provideGlassHost = true) {
+                    InputPredictionSettingsScreen(pickerState = picker, onBack = {})
+                }
+            }
+            activity.setContentView(view)
+            awaitScreen { option(ReasoningEffort.MEDIUM.displayName) != null }
+            select(follow, null, ReasoningEffort.MEDIUM)
+            select(limited.displayName, limited.id, ReasoningEffort.MEDIUM)
+            select(full.displayName, full.id, ReasoningEffort.HIGH)
+        } finally {
+            recomposer.cancel()
+            scope.cancel()
+            controller.pause().stop().destroy()
+            RuntimeConfigRepository.setInputPredictionSettings(original)
+            ProviderRepository.deleteProvider(provider.id)
         }
     }
 

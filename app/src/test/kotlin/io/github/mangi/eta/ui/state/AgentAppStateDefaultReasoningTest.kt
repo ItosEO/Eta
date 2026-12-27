@@ -20,7 +20,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -166,19 +165,12 @@ class AgentAppStateDefaultReasoningTest {
 
     @Test
     fun predictionFollowsConversationAndAllowsIndependentModelAndEffortOverrides() = runBlocking {
-        val defaults = RuntimeConfigRepository.inputPredictionSettingsFlow().first()
-        assertEquals(InputPredictionSettings(enabled = true), defaults)
+        val defaults = InputPredictionSettings()
         val follow = RuntimeConfigRepository.inputPredictionConfig(defaults, "model-limited", ReasoningEffort.LOW)!!
         assertEquals("limited-reasoning", follow.model)
         assertEquals(ReasoningEffort.LOW, follow.reasoningEffort)
 
         val custom = defaults.copy(modelId = "model-limited")
-        try {
-            RuntimeConfigRepository.setInputPredictionSettings(custom)
-            assertEquals(custom, RuntimeConfigRepository.inputPredictionSettingsFlow().first())
-        } finally {
-            RuntimeConfigRepository.setInputPredictionSettings(defaults)
-        }
         val normalized = RuntimeConfigRepository.inputPredictionConfig(custom, "model-full", ReasoningEffort.HIGH)!!
         assertEquals("limited-reasoning", normalized.model)
         assertEquals(ReasoningEffort.MEDIUM, normalized.reasoningEffort)

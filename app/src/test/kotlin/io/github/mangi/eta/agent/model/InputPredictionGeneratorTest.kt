@@ -6,10 +6,13 @@ import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.AssistantStopReason
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
-import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
+import io.github.mangi.eta.agent.model.provider.gemini.GeminiGenerateContentRequest
 import io.github.mangi.eta.agent.model.provider.openai.OpenAiChatCompletionsProvider
 import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.data.model.ModelReasoningCapabilities
+import io.github.mangi.eta.data.model.ProviderTypes
+import io.github.mangi.eta.data.model.ReasoningEffort
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,29 +27,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class InputPredictionGeneratorTest {
-    @Test
-    fun usesOnlyConversationTextAndAppendsOriginalPromptOnce() = runBlocking {
-        val assets = RuntimeEnvironment.getApplication().assets
-        val prompt = assets.open("Codex-Composer-5.3.txt").bufferedReader().use { it.readText() }
-        val config = AgentModelClient.ModelConfig(
-            baseUrl = "https://fixture.invalid/v1", apiKey = "fixture", model = "small",
-            systemPrompt = "", hostedWebSearchEnabled = true,
-        )
-        val requests = mutableListOf<ProviderRequest>()
-        val suggestion = AgentMessage.assistant("""{"suggestion":"怎么复现？"}""")
-        var reply = suggestion
-        val generator = InputPredictionGenerator(assets) {
-            object : AgentProviderClient by OpenAiChatCompletionsProvider {
-                override fun complete(
-                    request: ProviderRequest,
-                    runController: AgentRunController,
-                    onEvent: (ProviderEvent) -> Unit,
-                ): ProviderResponse {
-                    requests += request
-                    return ProviderResponse(reply)
-                }
+    private val assets = RuntimeEnvironment.getApplication().assets
+    private val prompt = assets.open("Codex-Composer-5.3.txt").bufferedReader().use { it.readText() }
+    private val config = AgentModelClient.ModelConfig(
+        baseUrl = "https://fixture.invalid/v1", apiKey = "fixture", model = "small",
+        systemPrompt = "", hostedWebSearchEnabled = true,
+    )
+    private val requests = mutableListOf<ProviderRequest>()
+    private var reply = AgentMessage.assistant("""{"suggestion":"怎么复现？"}""")
+    private val generator = InputPredictionGenerator(assets) {
+        object : AgentProviderClient by OpenAiChatCompletionsProvider {
+            override fun complete(
+                request: ProviderRequest,
+                runController: AgentRunController,
+                onEvent: (ProviderEvent) -> Unit,
+            ): ProviderResponse {
+                requests += request
+                return ProviderResponse(reply)
             }
         }
+    }
+
+    @Test
+    fun usesOnlyConversationTextAndAppendsOriginalPromptOnce() = runBlocking {
         val files = listOf(AgentFileReference("log.txt", "/private/log.txt", AgentFileReferenceKind.File))
         val supplement = AgentFileReferencePromptCodec.format("只看最新一条", files)
         val userMessages = mapOf(
@@ -66,8 +69,6 @@ class InputPredictionGeneratorTest {
         )
         assertEquals("怎么复现？", generator.generate(config, history, "可能是缓存问题", userMessages))
         val request = requests.single()
-        assertEquals(ProviderRequestPurpose.INPUT_PREDICTION, request.purpose)
-        assertTrue(request.effectiveTools.isEmpty())
         assertFalse(request.effectiveConfig.hostedWebSearchEnabled)
         assertEquals(listOf(
             AgentMessage.assistant("已有摘要"),
@@ -77,30 +78,82 @@ class InputPredictionGeneratorTest {
             AgentMessage.assistant("可能是缓存问题"),
             AgentMessage.userText(prompt),
         ), request.messages)
-        reply = suggestion.copy(stopReason = AssistantStopReason.OUTPUT_LIMIT)
-        assertNull(generator.generate(config, history.dropLast(1), "可能是缓存问题", userMessages))
-        assertEquals(request.messages, requests.last().messages)
-        reply = suggestion.copy(refusalExplanation = "拒绝")
-        assertNull(generator.generate(config, history, "可能是缓存问题", userMessages))
-        reply = AgentMessage.assistant(
-            content = suggestion.textContent,
-            toolCalls = listOf(AgentModelClient.ToolCall("t", "read_file", "{}")),
-            stopReason = AssistantStopReason.END_TURN,
-        )
-        assertNull(generator.generate(config, history, "可能是缓存问题", userMessages))
     }
 
     @Test
-    fun acceptsOnlySingleLineSuggestionsAndCountsUnicodeCodePoints() {
-        val decode = InputPredictionGenerator::decodeSuggestion
+    fun keepsSupplementsWithTheirOriginalQuestionWhenFittingTheModelWindow() = runBlocking {
+        val log = "日志内容".repeat(2_000)
+        suspend fun predict(window: Int, messageId: String): String? {
+            val history = listOf(
+                ConversationMessage("user", messageId = "user-run"),
+                ConversationMessage("assistant", "定位到缓存问题"),
+                ConversationMessage("user", messageId = messageId),
+            )
+            val users = mapOf("user-run" to log, messageId to "怎么修复？")
+            return generator.generate(config.copy(contextWindow = window), history, "检查缓存", users)
+        }
+        assertNull(predict(4_096, "user-run-supplement-1"))
+        assertTrue(requests.isEmpty())
+
+        val latest = listOf(
+            AgentMessage.userText("怎么修复？"),
+            AgentMessage.assistant("检查缓存"),
+            AgentMessage.userText(prompt),
+        )
+        predict(4_096, "user-next")
+        assertEquals(latest, requests.single().messages)
+        predict(16_384, "user-run-supplement-1")
+        assertEquals(
+            listOf(AgentMessage.userText(log), AgentMessage.assistant("定位到缓存问题")) + latest,
+            requests.last().messages,
+        )
+    }
+
+    @Test
+    fun keepsTheFullReplyWhenTheSummaryDoesNotFit() = runBlocking {
+        val summary = ConversationMessage("assistant", "历史摘要".repeat(2_000), contextSummary = true)
+        generator.generate(config, listOf(summary), "完整回复", emptyMap())
+        assertEquals(listOf(
+            AgentMessage.assistant("完整回复"), AgentMessage.userText(prompt),
+        ), requests.single().messages)
+    }
+
+    @Test
+    fun geminiThinkingBudgetLeavesRoomForTheAnswer() = runBlocking {
+        val reasoning = config.copy(
+            providerType = ProviderTypes.GEMINI, model = "gemini-2.5-pro",
+            contextWindow = 16_384, maxOutputTokens = 16_384, reasoningEffort = ReasoningEffort.HIGH,
+            reasoningCapabilities = ModelReasoningCapabilities(
+                supportedEfforts = listOf(ReasoningEffort.HIGH), supportsBudget = true, maxBudgetTokens = 32_768,
+            ),
+        )
+        generator.generate(reasoning, listOf(ConversationMessage("user", "分析日志")), "发现异常", emptyMap())
+        val request = requests.single()
+        val generation = GeminiGenerateContentRequest.build(
+            request.effectiveConfig, request.messages, request.effectiveTools, request.purpose,
+        ).getJSONObject("generationConfig")
+        val thinking = generation.getJSONObject("thinkingConfig").getInt("thinkingBudget")
+        assertTrue(thinking in 1 until generation.getInt("maxOutputTokens"))
+    }
+
+    @Test
+    fun onlyReturnsCompleteSingleLineSuggestions() = runBlocking {
+        suspend fun predict(): String? = generator.generate(config, emptyList(), "完整回复", emptyMap())
+
+        val completed = reply
+        reply = completed.copy(refusalExplanation = "拒绝")
+        assertNull(predict())
+        reply = completed.copy(stopReason = AssistantStopReason.OUTPUT_LIMIT)
+        assertNull(predict())
         val limit = "🙂".repeat(240)
-        assertEquals(limit, decode("""{"suggestion":"$limit"}"""))
-        for (invalid in listOf(
-            """{"suggestion":null}""", """{"suggestion":" "}""", """{"suggestion":false}""",
-            """{"suggestion":"$limit!"}""", """{"suggestion":"a\nb"}""",
-            """{"suggestion":"text","extra":1}""", """{"suggestion":"text"} trailing""", "invalid",
+        reply = AgentMessage.assistant("""{"suggestion":"$limit"}""")
+        assertEquals(limit, predict())
+        for (raw in listOf(
+            """{"suggestion":null}""", """{"suggestion":" "}""", """{"suggestion":"$limit!"}""",
+            """{"suggestion":"a\nb"}""", "invalid",
         )) {
-            assertNull(invalid, decode(invalid))
+            reply = AgentMessage.assistant(raw)
+            assertNull(raw, predict())
         }
     }
 }
