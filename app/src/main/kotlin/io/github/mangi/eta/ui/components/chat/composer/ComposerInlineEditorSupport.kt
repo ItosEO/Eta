@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.InputTransformation
@@ -13,6 +14,7 @@ import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.delete
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -68,9 +70,11 @@ internal fun rememberComposerInputTransformation(
     tokens: List<ComposerInlineToken>,
     armedTokenId: String?,
     onSyncInlineTokens: (List<ComposerInlineToken>, String?) -> Unit,
+    prediction: String?,
 ): InputTransformation {
     val mirror = remember { ComposerTokenLiveMirror(tokens, armedTokenId) }
     val currentOnSync by rememberUpdatedState(onSyncInlineTokens)
+    val currentPrediction by rememberUpdatedState(prediction)
     SideEffect {
         mirror.tokens = tokens
         mirror.armedTokenId = armedTokenId
@@ -78,6 +82,14 @@ internal fun rememberComposerInputTransformation(
 
     return remember(textFieldState) {
         InputTransformation {
+            val suggestion = currentPrediction
+            if (suggestion != null && originalText.isEmpty() && length == 1 && charAt(0) == ' ' &&
+                textFieldState.composition == null
+            ) {
+                replace(0, length, suggestion)
+                selection = TextRange(suggestion.length)
+                return@InputTransformation
+            }
             val currentTokens = mirror.tokens
             if (currentTokens.isEmpty()) return@InputTransformation
             val changeList = changes
@@ -375,6 +387,16 @@ internal fun ComposerTextFieldSyncEffect(
         }
         currentCallbacks.onTextEditConsumed(edit.version)
     }
+}
+
+// 粘贴和拖放也会经过 InputTransformation，单个空格在这里按原文写入。
+@OptIn(ExperimentalFoundationApi::class)
+internal fun Modifier.preservePastedSpace(state: TextFieldState): Modifier = contentReceiver { content ->
+    val clip = content.clipEntry.clipData
+    if (state.text.isEmpty() && clip.itemCount == 1 && clip.getItemAt(0).text?.toString() == " ") {
+        state.setTextAndPlaceCursorAtEnd(" ")
+        null
+    } else content
 }
 
 /**

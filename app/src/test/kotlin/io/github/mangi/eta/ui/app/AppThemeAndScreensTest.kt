@@ -1,14 +1,29 @@
 package io.github.mangi.eta.ui.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.key
@@ -20,11 +35,15 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.mangi.eta.EtaApp
@@ -36,10 +55,15 @@ import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
 import io.github.mangi.eta.agent.overlay.ui.AgentResultCard
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
+import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
+import io.github.mangi.eta.ui.components.chat.AgentChatInputBar
+import io.github.mangi.eta.ui.model.AgentContextUsageUi
+import io.github.mangi.eta.ui.model.ComposerCallbacks
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
+import io.github.mangi.eta.ui.model.AgentModelPickerUiState
 import io.github.mangi.eta.ui.model.AgentSkillsUiState
 import io.github.mangi.eta.ui.model.AgentToolsUiState
 import io.github.mangi.eta.ui.model.PermissionHealthItemUi
@@ -63,6 +87,7 @@ import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
 import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
+import io.github.mangi.eta.ui.screens.settings.InputPredictionSettingsScreen
 import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxEnvironmentScreen
@@ -79,6 +104,7 @@ import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
@@ -89,7 +115,9 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.util.ReflectionHelpers
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -187,6 +215,159 @@ class AppThemeAndScreensTest {
         } finally {
             recomposer.cancel()
             scope.cancel()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun predictionCanBeAcceptedBySpaceOrContextMenuAndReturnsWhenCleared() {
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        val activity = controller.get()
+        val looper = shadowOf(Looper.getMainLooper())
+        val suggestion = "请展开讲讲。"
+        val spaceHint = activity.getString(R.string.input_prediction_space_hint)
+        var prediction by mutableStateOf<String?>(null)
+        var target: String? = null
+        val callbacks = ComposerCallbacks(onPredictionTargetChanged = { target = it })
+        var submits = 0
+        lateinit var connection: InputConnection
+        val menu = object : TextContextMenuProvider, TextContextMenuSession {
+            var items = emptyList<TextContextMenuItem>()
+            override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+                items = dataProvider.data().components.filterIsInstance<TextContextMenuItem>()
+                awaitCancellation()
+            }
+            override fun close() {
+                items = emptyList()
+            }
+        }
+        fun settle() {
+            Snapshot.sendApplyNotifications()
+            looper.idleFor(Duration.ofMillis(200))
+            measureAndLayoutActivity(activity)
+            looper.idle()
+        }
+        fun nodes() = collectSemanticsNodes(activity.window.decorView)
+        fun fieldNode() = nodes().single { it.config.contains(SemanticsActions.SetText) }
+        fun field() = fieldNode().config
+        fun predictionNode() = nodes().singleOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "$prediction $spaceHint" } == true
+        }
+        fun predictionLayout(): TextLayoutResult {
+            val results = mutableListOf<TextLayoutResult>()
+            val getLayout = checkNotNull(predictionNode()).config[SemanticsActions.GetTextLayoutResult]
+            assertTrue(getLayout.action!!.invoke(results))
+            return results.single()
+        }
+        fun longPress() {
+            val host = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as AbstractComposeView
+            val root = host.getChildAt(0)
+            val center = fieldNode().boundsInRoot.center
+            val down = SystemClock.uptimeMillis()
+            fun touch(action: Int) {
+                val event = MotionEvent.obtain(
+                    down, SystemClock.uptimeMillis(), action, 1,
+                    arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }),
+                    arrayOf(MotionEvent.PointerCoords().apply { x = center.x; y = center.y; pressure = 1f }),
+                    0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+                )
+                assertTrue(root.dispatchTouchEvent(event))
+                event.recycle()
+            }
+            touch(MotionEvent.ACTION_DOWN)
+            looper.idle()
+            // Compose 的长按检测使用单调时钟，只推进 Robolectric 的主循环无法触发超时。
+            Thread.sleep(ViewConfiguration.getLongPressTimeout() + 100L)
+            looper.idle()
+            looper.idleFor(Duration.ofMillis(ViewConfiguration.getLongPressTimeout() + 100L))
+            touch(MotionEvent.ACTION_MOVE)
+            settle()
+            touch(MotionEvent.ACTION_UP)
+            settle()
+        }
+        fun checkEditor(text: String, hint: Boolean) {
+            settle()
+            assertEquals(text, field()[SemanticsProperties.EditableText].text)
+            assertEquals(hint, predictionNode() != null)
+            assertEquals(if (text.isEmpty()) "chat" else null, target)
+        }
+        fun clear() {
+            assertTrue(field()[SemanticsActions.SetText].action!!.invoke(AnnotatedString("")))
+            checkEditor("", hint = true)
+        }
+        try {
+            activity.setContent {
+                AgentAppTheme(appearance = AppearanceSettings()) {
+                    InterceptPlatformTextInput(interceptor = { request, _ ->
+                        connection = request.createInputConnection(EditorInfo())
+                        awaitCancellation()
+                    }) {
+                        CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides menu) {
+                            AgentChatInputBar(
+                                conversationKey = "chat", input = "", isCompacting = false, isStreaming = false,
+                                contextUsage = AgentContextUsageUi(null, null), showContextUsage = false,
+                                reasoningEffort = ReasoningEffort.OFF, availableReasoningEfforts = emptyList(),
+                                pendingImages = emptyList(), pendingFileReferences = emptyList(),
+                                isEditingMessage = false, editHasLaterTurns = false, preserveFollowingMessages = false,
+                                onReasoningEffortChange = {}, onCompactContext = {}, canCompactContext = false,
+                                onSubmit = { submits++ }, onStop = {}, onAttachImage = {}, onRemoveImage = {},
+                                onAttachFiles = {}, onAttachFolder = {}, onAttachFilePath = {},
+                                onRemoveFileReference = {}, onCancelMessageEdit = {},
+                                composerCallbacks = callbacks, inputPrediction = prediction,
+                                modifier = Modifier.width(320.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            settle()
+            controller.windowFocusChanged(true)
+            assertTrue(field()[SemanticsActions.RequestFocus].action!!.invoke())
+            checkEditor("", hint = false)
+            prediction = suggestion
+            checkEditor("", hint = true)
+            assertTrue(predictionLayout().placeholderRects.single() != null)
+            longPress()
+            val acceptLabel = activity.getString(R.string.input_prediction_accept)
+            assertTrue("长按空输入框后出现的菜单项 ${menu.items}", menu.items.any { it.label == acceptLabel })
+            with(menu.items.single { it.label == acceptLabel }) { menu.onClick() }
+            checkEditor(suggestion, hint = false)
+            assertEquals(TextRange(suggestion.length), field()[SemanticsProperties.TextSelectionRange])
+            assertTrue(field()[SemanticsActions.SetSelection].action!!.invoke(0, suggestion.length, false))
+            settle()
+            assertTrue(menu.items.isNotEmpty() && menu.items.none { it.label == acceptLabel })
+            clear()
+            connection.commitText(" ", 1)
+            checkEditor(suggestion, hint = false)
+            assertEquals(TextRange(suggestion.length), field()[SemanticsProperties.TextSelectionRange])
+            clear()
+            connection.setComposingText("ni", 1)
+            checkEditor("ni", hint = false)
+            connection.commitText("你", 1)
+            checkEditor("你", hint = false)
+            clear()
+            activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", " "))
+            assertTrue(field()[SemanticsActions.PasteText].action!!.invoke())
+            checkEditor(" ", hint = false)
+            clear()
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SPACE))
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SPACE))
+            checkEditor(suggestion, hint = false)
+            clear()
+            val longSuggestion = "请列出每项修改的原因和影响。".repeat(15)
+            prediction = longSuggestion
+            checkEditor("", hint = true)
+            val layout = predictionLayout()
+            assertEquals(6, layout.lineCount)
+            assertTrue(layout.isLineEllipsized(5))
+            connection.commitText(" ", 1)
+            checkEditor(longSuggestion, hint = false)
+            assertEquals(TextRange(longSuggestion.length), field()[SemanticsProperties.TextSelectionRange])
+            assertEquals(0, submits)
+        } finally {
             controller.pause().stop().destroy()
         }
     }
@@ -305,12 +486,13 @@ class AppThemeAndScreensTest {
                             27 -> AgentAppRoot()
                             28 -> ConversationTitleSettingsScreen(onBack = { backPressedCount++ })
                             29 -> AssistantOverlaySettingsScreen(onBack = { backPressedCount++ })
+                            30 -> InputPredictionSettingsScreen(AgentModelPickerUiState(), onBack = { backPressedCount++ })
                         }
                     }
                 }
             }
 
-            for (index in 0..29) {
+            for (index in 0..30) {
                 screenIndex = index
                 looper.idle()
                 measureAndLayoutActivity(activity)

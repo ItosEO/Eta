@@ -233,6 +233,7 @@ internal fun AgentChatBody(
     topInset: Dp = 0.dp,
     emptyContent: (@Composable (Modifier) -> Unit)? = null,
     inputPlaceholderOverride: String? = null,
+    inputPrediction: String? = null,
     composerState: ComposerUiState = ComposerUiState(),
     composerCallbacks: ComposerCallbacks = ComposerCallbacks.Empty,
     modifier: Modifier = Modifier,
@@ -443,6 +444,7 @@ internal fun AgentChatBody(
                 topInset = topInset,
                 emptyContent = emptyContent,
                 inputPlaceholderOverride = inputPlaceholderOverride,
+                inputPrediction = inputPrediction,
                 composerState = composerState,
                 composerCallbacks = composerCallbacks,
                 modifier = Modifier.weight(1f),
@@ -548,6 +550,7 @@ private fun AgentChatScaffold(
     topInset: Dp,
     emptyContent: (@Composable (Modifier) -> Unit)? = null,
     inputPlaceholderOverride: String? = null,
+    inputPrediction: String? = null,
     composerState: ComposerUiState = ComposerUiState(),
     composerCallbacks: ComposerCallbacks = ComposerCallbacks.Empty,
     modifier: Modifier = Modifier,
@@ -622,6 +625,7 @@ private fun AgentChatScaffold(
                         suppressedByCompanionPane = suppressedByCompanionPane,
                         onOpenBrowser = onOpenBrowser,
                         placeholderOverride = inputPlaceholderOverride,
+                        inputPrediction = inputPrediction,
                     )
                 },
             ) { innerPadding ->
@@ -1512,6 +1516,7 @@ internal fun AgentChatBottomBar(
     suppressedByCompanionPane: Boolean = false,
     onOpenBrowser: () -> Unit = {},
     placeholderOverride: String? = null,
+    inputPrediction: String? = null,
 ) {
     val surface = MiuixTheme.colorScheme.surface
     // 横向安全区统一由内层 horizontalCutoutPadding 按当前窗格归属侧消费，底部 Insets 仅取底边以避免三键横屏重复留白。
@@ -1618,6 +1623,7 @@ internal fun AgentChatBottomBar(
                         onInputBarHeightChanged = onInputBarHeightChanged,
                         glassBackdrop = glassBackdrop,
                         placeholderOverride = placeholderOverride,
+                        inputPrediction = inputPrediction,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
