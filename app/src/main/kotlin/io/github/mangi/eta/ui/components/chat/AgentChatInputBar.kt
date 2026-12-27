@@ -26,6 +26,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,6 +78,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -85,6 +87,8 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.TextLayoutResult
@@ -94,13 +98,17 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import io.github.mangi.eta.ui.markdown.EditorialLineHeightStyle
+import io.github.mangi.eta.ui.markdown.graphemeBoundaries
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import io.github.mangi.eta.ui.model.PendingImageUi
@@ -109,9 +117,9 @@ import io.github.mangi.eta.ui.components.SpeechDictationButton
 import io.github.mangi.eta.ui.components.SpeechInputFeedback
 import io.github.mangi.eta.ui.components.chat.composer.ComposerGhostArgumentHint
 import io.github.mangi.eta.ui.components.chat.composer.ComposerTextFieldSyncEffect
+import io.github.mangi.eta.ui.components.chat.composer.PredictionInputConnection
 import io.github.mangi.eta.ui.components.chat.composer.composerHardwareKeyHandler
 import io.github.mangi.eta.ui.components.chat.composer.drawComposerInlineTokenPills
-import io.github.mangi.eta.ui.components.chat.composer.preservePastedSpace
 import io.github.mangi.eta.ui.components.chat.composer.rememberComposerInputTransformation
 import io.github.mangi.eta.ui.components.chat.composer.rememberComposerOutputTransformation
 import io.github.mangi.eta.ui.components.rememberSpeechInput
@@ -152,6 +160,7 @@ import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
+private const val ComposerMaxLines = 6
 private val SendButtonVisualSize = ChatInputActionIconSize
 private val SendIconSize = 16.dp
 private val StopIconSize = 13.dp
@@ -273,6 +282,13 @@ internal fun AgentChatInputBar(
     val prediction = inputPrediction?.takeIf { canPredict && !isStreaming && !isCompacting }
     val currentPrediction by rememberUpdatedState(prediction)
     val acceptLabel = stringResource(R.string.input_prediction_accept)
+    val acceptPrediction: () -> Boolean = {
+        val text = currentPrediction
+        if (text != null && textFieldState.text.isEmpty() && textFieldState.composition == null) {
+            textFieldState.setTextAndPlaceCursorAtEnd(text)
+            true
+        } else false
+    }
 
     LaunchedEffect(isEditingMessage, inputSyncVersion) {
         // 编辑态与排队消息撤回由外部业务状态驱动；普通输入只保留在本地，避免每个字符把聊天舞台
@@ -511,56 +527,55 @@ internal fun AgentChatInputBar(
                         tokens = composerState.inlineTokens,
                         armedTokenId = composerState.armedTokenId,
                         onSyncInlineTokens = composerCallbacks.onSyncInlineTokens,
-                        prediction = prediction,
                     )
                     val composerOutputTransformation = rememberComposerOutputTransformation(
                         tokens = composerState.inlineTokens,
                         armedTokenId = composerState.armedTokenId,
                     )
-                    BasicTextField(
-                        state = textFieldState,
-                        modifier = Modifier
-                            .then(
-                                if (prediction == null) Modifier.fillMaxWidth()
-                                else Modifier.matchParentSize().preservePastedSpace(textFieldState),
-                            )
-                            .appendTextContextMenuComponents {
-                                if (currentPrediction != null) {
-                                    item(key = R.string.input_prediction_accept, label = acceptLabel) {
-                                        val text = currentPrediction
-                                        if (text != null && textFieldState.text.isEmpty() && textFieldState.composition == null) {
-                                            textFieldState.setTextAndPlaceCursorAtEnd(text)
+                    InterceptPlatformTextInput(interceptor = { request, next ->
+                        next.startInputMethod { info ->
+                            PredictionInputConnection(request.createInputConnection(info), textFieldState) { currentPrediction }
+                        }
+                    }) {
+                        BasicTextField(
+                            state = textFieldState,
+                            modifier = Modifier
+                                .then(if (prediction == null) Modifier.fillMaxWidth() else Modifier.matchParentSize())
+                                .appendTextContextMenuComponents {
+                                    if (currentPrediction != null) {
+                                        item(key = R.string.input_prediction_accept, label = acceptLabel) {
+                                            if (acceptPrediction()) close()
                                         }
-                                        close()
                                     }
                                 }
-                            }
-                            .focusRequester(focusRequester)
-                            .composerHardwareKeyHandler(
-                                isPopupVisible = composerState.isPopupVisible,
-                                isComposing = { textFieldState.composition != null },
-                                callbacks = composerCallbacks,
-                            )
-                            .drawComposerInlineTokenPills(
-                                textLayoutResultProvider = { textLayoutResult },
-                                scrollState = textScrollState,
-                                tokens = composerState.inlineTokens,
-                                armedTokenId = composerState.armedTokenId,
-                                primaryColor = MiuixTheme.colorScheme.primary,
-                                isDark = isDark,
+                                .focusRequester(focusRequester)
+                                .composerHardwareKeyHandler(
+                                    isPopupVisible = composerState.isPopupVisible,
+                                    isComposing = { textFieldState.composition != null },
+                                    onSpace = acceptPrediction,
+                                    callbacks = composerCallbacks,
+                                )
+                                .drawComposerInlineTokenPills(
+                                    textLayoutResultProvider = { textLayoutResult },
+                                    scrollState = textScrollState,
+                                    tokens = composerState.inlineTokens,
+                                    armedTokenId = composerState.armedTokenId,
+                                    primaryColor = MiuixTheme.colorScheme.primary,
+                                    isDark = isDark,
+                                ),
+                            inputTransformation = composerInputTransformation,
+                            outputTransformation = composerOutputTransformation,
+                            scrollState = textScrollState,
+                            onTextLayout = { getResult -> textLayoutResult = getResult() },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                            textStyle = inputTextStyle.copy(color = MiuixTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                            lineLimits = TextFieldLineLimits.MultiLine(
+                                minHeightInLines = 1,
+                                maxHeightInLines = ComposerMaxLines,
                             ),
-                        inputTransformation = composerInputTransformation,
-                        outputTransformation = composerOutputTransformation,
-                        scrollState = textScrollState,
-                        onTextLayout = { getResult -> textLayoutResult = getResult() },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                        textStyle = inputTextStyle.copy(color = MiuixTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
-                        lineLimits = TextFieldLineLimits.MultiLine(
-                            minHeightInLines = 1,
-                            maxHeightInLines = 6,
-                        ),
-                    )
+                        )
+                    }
                     ComposerGhostArgumentHint(
                         hint = composerState.ghostArgumentHint,
                         leadingCommandToken = composerState.claimedCommandToken,
@@ -769,45 +784,88 @@ internal fun AgentChatInputBar(
 }
 
 @Composable
-private fun InputPredictionHint(prediction: String, style: TextStyle) {
+private fun InputPredictionHint(prediction: String, inputStyle: TextStyle) {
     val colors = MiuixTheme.colorScheme
     val label = stringResource(R.string.input_prediction_space_hint)
     val labelStyle = MiuixTheme.textStyles.footnote2.copy(fontSize = 12.sp, lineHeight = 16.sp)
-    val labelWidth = rememberTextMeasurer().measure(label, labelStyle).size.width
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     val hintId = "spaceHint"
-    val hint = InlineTextContent(
-        placeholder = Placeholder(
-            width = with(LocalDensity.current) { (labelWidth + 12.dp.roundToPx()).toSp() },
-            height = 18.sp,
-            placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
-        ),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(colors.onSurface.copy(alpha = 0.08f), RoundedCornerShape(5.dp)),
-            contentAlignment = Alignment.Center,
+    BoxWithConstraints {
+        val inset = 6.dp
+        val padding = with(density) { inset.roundToPx() * 2 }
+        val labelLayout = measurer.measure(
+            label, labelStyle, maxLines = 2, constraints = constraints.offset(horizontal = -padding),
+        )
+        // 窄屏下提示可能折成两行，固定行高会让它伸出预览区。
+        val maxLines = ComposerMaxLines - (labelLayout.lineCount - 1)
+        val style = if (labelLayout.lineCount == 1) inputStyle else inputStyle.copy(
+            lineHeightStyle = EditorialLineHeightStyle.copy(mode = LineHeightStyle.Mode.PerLine),
+        )
+        val hint = InlineTextContent(
+            placeholder = with(density) {
+                Placeholder(
+                    width = (labelLayout.size.width + padding).coerceAtMost(constraints.maxWidth).toSp(),
+                    height = maxOf(18.sp.roundToPx(), labelLayout.size.height + 2.dp.roundToPx()).toSp(),
+                    placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+                )
+            },
         ) {
-            Text(
-                text = label,
-                style = labelStyle,
-                color = colors.onSurfaceVariantSummary,
-                maxLines = 1,
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.onSurface.copy(alpha = 0.08f), RoundedCornerShape(5.dp))
+                    .padding(horizontal = inset),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = labelStyle,
+                    color = colors.onSurfaceVariantSummary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-    }
-    Text(
-        text = buildAnnotatedString {
-            append(prediction)
+        fun withHint(body: String) = buildAnnotatedString {
+            append(body)
             append(' ')
             appendInlineContent(hintId, label)
-        },
-        inlineContent = mapOf(hintId to hint),
-        style = style,
-        color = colors.onSurfaceVariantSummary,
-        maxLines = 6,
-        overflow = TextOverflow.Ellipsis,
-    )
+        }
+        val fullText = withHint(prediction)
+        val preview = remember(fullText, measurer, style, hint.placeholder, constraints, maxLines) {
+            fun fits(text: AnnotatedString) = measurer.measure(
+                text = text,
+                style = style,
+                constraints = constraints,
+                placeholders = listOf(AnnotatedString.Range(hint.placeholder, text.length - label.length, text.length)),
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+            ).placeholderRects.singleOrNull() != null
+
+            if (fits(fullText)) return@remember fullText
+            // 只缩短预览正文，给末尾的操作提示留出空间，并避免截断组合字符。
+            val boundaries = graphemeBoundaries(prediction)
+            fun clipped(index: Int) = withHint(prediction.take(boundaries[index]).trimEnd() + "…")
+            var low = 0
+            var high = boundaries.lastIndex
+            while (low + 1 < high) {
+                val mid = (low + high) / 2
+                if (fits(clipped(mid))) low = mid else high = mid
+            }
+            clipped(low)
+        }
+        Text(
+            text = preview,
+            modifier = Modifier.semantics { text = fullText },
+            inlineContent = mapOf(hintId to hint),
+            style = style,
+            color = colors.onSurfaceVariantSummary,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 /**

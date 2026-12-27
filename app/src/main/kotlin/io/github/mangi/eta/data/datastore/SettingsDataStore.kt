@@ -30,6 +30,9 @@ import io.github.mangi.eta.data.model.WebToolsSettings
 import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 import io.github.mangi.eta.data.model.Settings
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
@@ -151,10 +154,17 @@ internal object SettingsDataStore {
         ensureInitialized()
         return dataStore.data
             .map { prefs ->
-                val raw = prefs[INPUT_PREDICTION_SETTINGS] ?: return@map InputPredictionSettings()
                 try {
-                    speechJson.decodeFromString<InputPredictionSettings>(raw)
-                } catch (_: SerializationException) {
+                    val raw = prefs[INPUT_PREDICTION_SETTINGS] ?: return@map InputPredictionSettings()
+                    // 仅首次使用时默认开启。已保存的开关必须是布尔值，避免容错解码意外发起计费请求。
+                    val value = speechJson.parseToJsonElement(raw)
+                    val enabled = (value as? JsonObject)?.get("enabled")
+                    if (enabled != JsonPrimitive(true) && enabled != JsonPrimitive(false)) {
+                        throw SerializationException("Invalid input prediction switch")
+                    }
+                    speechJson.decodeFromJsonElement<InputPredictionSettings>(value)
+                } catch (cause: Exception) {
+                    if (cause !is SerializationException && cause !is ClassCastException) throw cause
                     AndroidAgentLogger.warnThrottled("input_prediction_settings_invalid") {
                         "Invalid input prediction settings"
                     }

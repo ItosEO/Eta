@@ -229,6 +229,7 @@ class AppThemeAndScreensTest {
         val looper = shadowOf(Looper.getMainLooper())
         val suggestion = "请展开讲讲。"
         val spaceHint = activity.getString(R.string.input_prediction_space_hint)
+        var width by mutableIntStateOf(320)
         var prediction by mutableStateOf<String?>(null)
         var target: String? = null
         val callbacks = ComposerCallbacks(onPredictionTargetChanged = { target = it })
@@ -317,7 +318,7 @@ class AppThemeAndScreensTest {
                                 onAttachFiles = {}, onAttachFolder = {}, onAttachFilePath = {},
                                 onRemoveFileReference = {}, onCancelMessageEdit = {},
                                 composerCallbacks = callbacks, inputPrediction = prediction,
-                                modifier = Modifier.width(320.dp),
+                                modifier = Modifier.width(width.dp),
                             )
                         }
                     }
@@ -327,8 +328,13 @@ class AppThemeAndScreensTest {
             controller.windowFocusChanged(true)
             assertTrue(field()[SemanticsActions.RequestFocus].action!!.invoke())
             checkEditor("", hint = false)
+            connection.beginBatchEdit()
+            connection.commitText(" ", 1)
             prediction = suggestion
             checkEditor("", hint = true)
+            connection.endBatchEdit()
+            checkEditor(" ", hint = false)
+            clear()
             assertTrue(predictionLayout().placeholderRects.single() != null)
             longPress()
             val acceptLabel = activity.getString(R.string.input_prediction_accept)
@@ -349,6 +355,23 @@ class AppThemeAndScreensTest {
             connection.commitText("你", 1)
             checkEditor("你", hint = false)
             clear()
+            connection.setComposingText(" ", 1)
+            checkEditor(" ", hint = false)
+            connection.commitText("中", 1)
+            checkEditor("中", hint = false)
+            clear()
+            connection.beginBatchEdit()
+            connection.commitText("你", 1)
+            connection.commitText(" ", 1)
+            connection.endBatchEdit()
+            checkEditor("你 ", hint = false)
+            clear()
+            connection.beginBatchEdit()
+            connection.commitText(" ", 1, null)
+            connection.endBatchEdit()
+            connection.commitText("我", 1)
+            checkEditor(suggestion + "我", hint = false)
+            clear()
             activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", " "))
             assertTrue(field()[SemanticsActions.PasteText].action!!.invoke())
             checkEditor(" ", hint = false)
@@ -362,7 +385,13 @@ class AppThemeAndScreensTest {
             checkEditor("", hint = true)
             val layout = predictionLayout()
             assertEquals(6, layout.lineCount)
-            assertTrue(layout.isLineEllipsized(5))
+            assertTrue(layout.layoutInput.text.text.endsWith("… $spaceHint"))
+            assertTrue(layout.placeholderRects.single() != null)
+            width = 128
+            checkEditor("", hint = true)
+            val narrow = predictionLayout()
+            val badge = checkNotNull(narrow.placeholderRects.single())
+            assertTrue(badge.right <= narrow.size.width && badge.bottom <= narrow.size.height)
             connection.commitText(" ", 1)
             checkEditor(longSuggestion, hint = false)
             assertEquals(TextRange(longSuggestion.length), field()[SemanticsProperties.TextSelectionRange])

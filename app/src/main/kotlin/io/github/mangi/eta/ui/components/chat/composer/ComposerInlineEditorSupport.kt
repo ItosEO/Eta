@@ -1,12 +1,14 @@
 package io.github.mangi.eta.ui.components.chat.composer
 
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.TextAttribute
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.InputTransformation
@@ -70,11 +72,9 @@ internal fun rememberComposerInputTransformation(
     tokens: List<ComposerInlineToken>,
     armedTokenId: String?,
     onSyncInlineTokens: (List<ComposerInlineToken>, String?) -> Unit,
-    prediction: String?,
 ): InputTransformation {
     val mirror = remember { ComposerTokenLiveMirror(tokens, armedTokenId) }
     val currentOnSync by rememberUpdatedState(onSyncInlineTokens)
-    val currentPrediction by rememberUpdatedState(prediction)
     SideEffect {
         mirror.tokens = tokens
         mirror.armedTokenId = armedTokenId
@@ -82,14 +82,6 @@ internal fun rememberComposerInputTransformation(
 
     return remember(textFieldState) {
         InputTransformation {
-            val suggestion = currentPrediction
-            if (suggestion != null && originalText.isEmpty() && length == 1 && charAt(0) == ' ' &&
-                textFieldState.composition == null
-            ) {
-                replace(0, length, suggestion)
-                selection = TextRange(suggestion.length)
-                return@InputTransformation
-            }
             val currentTokens = mirror.tokens
             if (currentTokens.isEmpty()) return@InputTransformation
             val changeList = changes
@@ -389,28 +381,58 @@ internal fun ComposerTextFieldSyncEffect(
     }
 }
 
-// 粘贴和拖放也会经过 InputTransformation，单个空格在这里按原文写入。
-@OptIn(ExperimentalFoundationApi::class)
-internal fun Modifier.preservePastedSpace(state: TextFieldState): Modifier = contentReceiver { content ->
-    val clip = content.clipEntry.clipData
-    if (state.text.isEmpty() && clip.itemCount == 1 && clip.getItemAt(0).text?.toString() == " ") {
-        state.setTextAndPlaceCursorAtEnd(" ")
-        null
-    } else content
+/**
+ * InputTransformation 只能看到编辑前的组合区，无法区分刚开始组字的空格和已上屏的空格。
+ * 批量编辑结束后再核对内容，避免把词尾空格或按键后才出现的预测填进输入框。
+ */
+internal class PredictionInputConnection(
+    target: InputConnection,
+    private val state: TextFieldState,
+    private val prediction: () -> String?,
+) : InputConnectionWrapper(target, false) {
+    private var pendingPrediction: String? = null
+
+    override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
+        commit(text) { super.commitText(text, newCursorPosition) }
+
+    override fun commitText(text: CharSequence, newCursorPosition: Int, textAttribute: TextAttribute?): Boolean =
+        commit(text) { super.commitText(text, newCursorPosition, textAttribute) }
+
+    private inline fun commit(text: CharSequence?, edit: () -> Boolean): Boolean {
+        pendingPrediction = if (text.contentEquals(" ") && state.text.isEmpty() && state.composition == null) {
+            prediction()
+        } else null
+        return edit().also { acceptSpace() }
+    }
+
+    override fun endBatchEdit(): Boolean = super.endBatchEdit().also { nested ->
+        if (!nested) {
+            acceptSpace()
+            pendingPrediction = null
+        }
+    }
+
+    private fun acceptSpace() {
+        val text = pendingPrediction ?: return
+        if (state.composition != null || !state.text.contentEquals(" ") || prediction() != text) return
+        pendingPrediction = null
+        state.setTextAndPlaceCursorAtEnd(text)
+    }
 }
 
 /**
- * 外接物理键盘导航支持：仅在浮层可见且非 IME 组合态时拦截方向键、`Tab`、`Enter` 与 `Esc`，
+ * 外接键盘空格接受预测；仅在浮层可见且非 IME 组合态时拦截方向键、`Tab`、`Enter` 与 `Esc`，
  * 绝不接管 `Key.Backspace`。
  */
 internal fun Modifier.composerHardwareKeyHandler(
     isPopupVisible: Boolean,
     isComposing: () -> Boolean,
+    onSpace: () -> Boolean,
     callbacks: ComposerCallbacks,
 ): Modifier = onPreviewKeyEvent { event ->
-    if (!isPopupVisible || event.type != KeyEventType.KeyDown || isComposing()) {
-        return@onPreviewKeyEvent false
-    }
+    if (event.type != KeyEventType.KeyDown || isComposing()) return@onPreviewKeyEvent false
+    if (event.key == Key.Spacebar && event.nativeKeyEvent.hasNoModifiers()) return@onPreviewKeyEvent onSpace()
+    if (!isPopupVisible) return@onPreviewKeyEvent false
     when (event.key) {
         Key.DirectionUp -> {
             callbacks.onMoveHighlight(-1)
