@@ -19,7 +19,7 @@ internal class InputPredictionGenerator(
     private val providerFor: (AgentModelClient.ModelConfig) -> AgentProviderClient = ProviderClientFactory::getClient,
 ) {
     private val prompt by lazy {
-        assets.open("Codex-Composer-5.3.txt").bufferedReader().use { it.readText() }
+        assets.open("prompt_suggestion.txt").bufferedReader().use { it.readText() }
     }
 
     suspend fun generate(

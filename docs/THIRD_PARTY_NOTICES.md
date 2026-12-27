@@ -12,7 +12,7 @@ Eta 的离线模型目录快照来自 [models.dev](https://models.dev/api.json)�
 
 ## OpenAI Codex 输入预测
 
-Eta 的[输入预测提示词](../app/src/main/assets/Codex-Composer-5.3.txt)沿用了 OpenAI Codex 的[开场说明](https://github.com/openai/codex/blob/e154f7b80789b742b162cf0e44de0bc021068a20/codex-rs/tui/assets/prompt_suggestion.txt)和 [JSON 输出格式](https://github.com/openai/codex/blob/e154f7b80789b742b162cf0e44de0bc021068a20/codex-rs/tui/src/app/prompt_suggestions.rs#L148)，改写了预测规则和返回 `null` 的条件。上游内容采用 Apache License 2.0，版权归 © 2025 OpenAI。[许可全文](../app/src/main/assets/licenses/openai-codex-Apache-2.0.txt)和[版权及修改声明](../app/src/main/assets/licenses/openai-codex-NOTICE.txt)随 APK 保存在 `assets/licenses`。
+Eta 的[输入预测提示词](../app/src/main/assets/prompt_suggestion.txt)沿用了 OpenAI Codex 的[开场说明](https://github.com/openai/codex/blob/e154f7b80789b742b162cf0e44de0bc021068a20/codex-rs/tui/assets/prompt_suggestion.txt)和 [JSON 输出格式](https://github.com/openai/codex/blob/e154f7b80789b742b162cf0e44de0bc021068a20/codex-rs/tui/src/app/prompt_suggestions.rs#L148)，改写了预测规则和返回 `null` 的条件。上游内容采用 Apache License 2.0，版权归 © 2025 OpenAI。[许可全文](../app/src/main/assets/licenses/openai-codex-Apache-2.0.txt)和[版权及修改声明](../app/src/main/assets/licenses/openai-codex-NOTICE.txt)随 APK 保存在 `assets/licenses`。
 
 调用 OpenAI API 时，另须遵守适用的 [OpenAI 服务协议](https://openai.com/policies/services-agreement/)和[服务条款](https://openai.com/policies/service-terms/)。
 

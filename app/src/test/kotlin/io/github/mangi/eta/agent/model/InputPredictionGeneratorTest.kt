@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class InputPredictionGeneratorTest {
     private val assets = RuntimeEnvironment.getApplication().assets
-    private val prompt = assets.open("Codex-Composer-5.3.txt").bufferedReader().use { it.readText() }
+    private val prompt = assets.open("prompt_suggestion.txt").bufferedReader().use { it.readText() }
     private val config = AgentModelClient.ModelConfig(
         baseUrl = "https://fixture.invalid/v1", apiKey = "fixture", model = "small",
         systemPrompt = "", hostedWebSearchEnabled = true,
