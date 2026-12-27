@@ -316,8 +316,8 @@ class AppThemeAndScreensTest {
             touch(MotionEvent.ACTION_UP)
             settle()
         }
-        fun checkEditor(text: String, hint: Boolean) {
-            settle()
+        fun checkEditor(text: String, hint: Boolean, settleSteps: Int = 1) {
+            repeat(settleSteps) { settle() }
             assertEquals(text, field()[SemanticsProperties.EditableText].text)
             assertEquals(hint, predictionNode() != null)
             assertEquals(if (text.isEmpty()) "chat" else null, target)
@@ -417,11 +417,11 @@ class AppThemeAndScreensTest {
             assertTrue(layout.layoutInput.text.text.endsWith("… $spaceHint"))
             assertTrue(layout.placeholderRects.single() != null)
             expanded = true
-            checkEditor("", hint = true)
+            checkEditor("", hint = true, settleSteps = 3)
             assertEquals("$longSuggestion $spaceHint", predictionLayout().layoutInput.text.text)
             expanded = false
             width = 128
-            checkEditor("", hint = true)
+            checkEditor("", hint = true, settleSteps = 3)
             val narrow = predictionLayout()
             val badge = checkNotNull(narrow.placeholderRects.single())
             assertTrue(badge.right <= narrow.size.width && badge.bottom <= narrow.size.height)
@@ -436,7 +436,7 @@ class AppThemeAndScreensTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun inputFadesOnlyOnEdgesWithMoreContent() = withComposerView { _, view, settle ->
+    fun inputFadesOnlyOnEdgesWithMoreContent() = withComposerView { _, view, advanceFrames ->
         lateinit var scroll: ScrollState
         var contentHeight by mutableIntStateOf(80)
         view.setContent {
@@ -448,7 +448,7 @@ class AppThemeAndScreensTest {
             }
         }
         fun checkEdges(top: Boolean, bottom: Boolean) {
-            settle()
+            advanceFrames(6)
             val size = scroll.viewportSize
             val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             view.draw(Canvas(bitmap))
@@ -472,7 +472,8 @@ class AppThemeAndScreensTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers = "w360dp-h800dp-xxhdpi")
-    fun chatInputExpandsBelowTopBarAndKeepsSelectionAndActionsInPlace() = withComposerView { activity, view, settle ->
+    fun chatInputExpandsBelowTopBarAndKeepsSelectionAndActionsInPlace() = withComposerView { activity, view, advanceFrames ->
+        fun settle() = advanceFrames(8)
         val density = activity.resources.displayMetrics.density
         val conversationKey = "expanded-input"
         val lines = (1..15).map { "第 $it 行，测试输入区域。" }
@@ -494,9 +495,9 @@ class AppThemeAndScreensTest {
         fun button(label: Int) = collectSemanticsNodes(activity.window.decorView, merged = true).single {
             it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(activity.getString(label)) == true
         }
-        fun click(label: Int) {
+        fun click(label: Int, frames: Int = 8) {
             assertTrue(button(label).config[SemanticsActions.OnClick].action!!.invoke())
-            settle()
+            advanceFrames(frames)
         }
         fun type(text: String) {
             assertTrue(field().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(text)))
@@ -529,15 +530,23 @@ class AppThemeAndScreensTest {
 
             val send = button(R.string.chat_send).boundsInRoot
             val expand = button(R.string.chat_expand_input).boundsInRoot
-            click(R.string.chat_expand_input)
+            click(R.string.chat_expand_input, frames = 3)
+            val opening = field().boundsInRoot
+            assertEquals(send, button(R.string.chat_send).boundsInRoot)
+            assertEquals(expand, button(R.string.chat_minimize_input).boundsInRoot)
+            settle()
             val enlarged = field().boundsInRoot
-            assertTrue(enlarged.height > tenLines)
+            assertTrue(opening.height > tenLines && opening.height < enlarged.height)
             assertTrue(enlarged.top / density in 72f..108f)
             assertEquals(expand, button(R.string.chat_minimize_input).boundsInRoot)
             assertEquals(send, button(R.string.chat_send).boundsInRoot)
             assertEquals(TextRange(4, 9), field().config[SemanticsProperties.TextSelectionRange])
             assertTrue(field().config[SemanticsProperties.Focused])
-            click(R.string.chat_minimize_input)
+            click(R.string.chat_minimize_input, frames = 3)
+            val closing = field().boundsInRoot
+            assertTrue(closing.height < enlarged.height && closing.height > tenLines)
+            assertEquals(send, button(R.string.chat_send).boundsInRoot)
+            settle()
             assertEquals(tenLines, field().boundsInRoot.height, 1f)
             assertEquals(draft, field().config[SemanticsProperties.EditableText].text)
             assertEquals(TextRange(4, 9), field().config[SemanticsProperties.TextSelectionRange])
@@ -563,19 +572,46 @@ class AppThemeAndScreensTest {
             assertEquals(send.width, button(R.string.chat_send).boundsInRoot.width, 1f)
             state = state.copy(isStreaming = false)
             settle()
-            click(R.string.chat_send)
+            click(R.string.chat_send, frames = 3)
             assertEquals(listOf(draft), submitted)
             assertEquals("", field().config[SemanticsProperties.EditableText].text)
+            val sending = field().boundsInRoot.height
+            settle()
+            assertTrue(sending > field().boundsInRoot.height && sending < tenLines)
             assertTrue(field().boundsInRoot.height < nineLines)
+            val empty = field().boundsInRoot.height
+            val shortWindowHeight = field().boundsInRoot.bottom - enlarged.top
+
+            click(R.string.chat_expand_input, frames = 3)
+            val interrupted = field().boundsInRoot.height
+            assertTrue(interrupted > empty && interrupted < shortWindowHeight)
+            click(R.string.chat_minimize_input, frames = 1)
+            val reversing = field().boundsInRoot.height
+            assertTrue(reversing > empty && reversing < shortWindowHeight)
+            advanceFrames(2)
+            assertTrue(field().boundsInRoot.height < reversing)
+            settle()
+            assertEquals(empty, field().boundsInRoot.height, 1f)
+
             click(R.string.chat_expand_input)
             assertEquals(enlarged.top, field().boundsInRoot.top, 1f)
+            type(draft)
+            click(R.string.chat_minimize_input)
+            assertEquals(tenLines, field().boundsInRoot.height, 1f)
+            click(R.string.chat_expand_input)
+            type("短句")
+            click(R.string.chat_minimize_input, frames = 3)
+            val shortened = field().boundsInRoot.height
+            settle()
+            assertTrue(shortened > empty && shortened < tenLines)
+            assertEquals(empty, field().boundsInRoot.height, 1f)
         } finally {
             BrowserSessionRegistry.requestRemove(conversationKey)
         }
     }
 
     // 独立推进每个用例的帧时钟，避免布局和动画依赖前一个用例的窗口状态。
-    private fun withComposerView(block: (ComponentActivity, ComposeView, () -> Unit) -> Unit) {
+    private fun withComposerView(block: (ComponentActivity, ComposeView, (Int) -> Unit) -> Unit) {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val activity = controller.get()
         val looper = shadowOf(Looper.getMainLooper())
@@ -588,8 +624,8 @@ class AppThemeAndScreensTest {
             view.setParentCompositionContext(recomposer)
             activity.setContentView(view)
             controller.windowFocusChanged(true)
-            block(activity, view) {
-                repeat(6) {
+            block(activity, view) { frames ->
+                repeat(frames) {
                     Snapshot.sendApplyNotifications()
                     looper.idleFor(Duration.ofMillis(50))
                     clock.sendFrame(SystemClock.uptimeMillis() * 1_000_000L)

@@ -6,6 +6,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -55,6 +56,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -106,6 +108,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
@@ -481,15 +484,46 @@ internal fun AgentChatInputBar(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
                 val textScrollState = rememberScrollState()
+                val expansion = animateFloatAsState(
+                    targetValue = if (expanded) 1f else 0f,
+                    animationSpec = tween(if (expanded) 240 else 200),
+                    label = "chat_input_expansion",
+                )
+                var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+                // 展开期间可能删改或发送草稿，按最新排版确定收起高度。
+                val compactTextHeight by remember {
+                    derivedStateOf {
+                        textLayoutResult?.let {
+                            it.getLineBottom(minOf(it.lineCount, CollapsedComposerMaxLines) - 1).toInt()
+                        } ?: 0
+                    }
+                }
+                var compactHeight by remember(prediction, compactTextHeight) { mutableIntStateOf(compactTextHeight) }
                 val maxLines = if (expanded) Int.MAX_VALUE else CollapsedComposerMaxLines
                 Box(
                     modifier = Modifier
-                        .weight(1f, fill = expanded)
+                        .weight(1f, fill = false)
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 36.dp)
                         .padding(horizontal = 6.dp, vertical = 5.dp)
+                        .layout { measurable, constraints ->
+                            // 只在布局阶段读取进度，底部操作行不参与动画。
+                            val progress = expansion.value
+                            val viewport = if (!expanded && progress == 0f) {
+                                constraints
+                            } else {
+                                val start = compactHeight.coerceIn(constraints.minHeight, constraints.maxHeight)
+                                val height = lerp(start, constraints.maxHeight, progress)
+                                if (expanded) constraints.copy(minHeight = height, maxHeight = height)
+                                else constraints.copy(minHeight = height)
+                            }
+                            val editor = measurable.measure(viewport)
+                            if (!expanded && progress == 0f) compactHeight = editor.height
+                            layout(editor.width, editor.height) { editor.placeRelative(0, 0) }
+                        }
                         .composerScrollFade(textScrollState),
                     contentAlignment = Alignment.TopStart,
+                    propagateMinConstraints = !expanded && prediction == null,
                 ) {
                     // 占位文字与输入正文共用同一行高，首字输入时基线不跳动。
                     val inputTextStyle = MiuixTheme.textStyles.body1.copy(
@@ -532,7 +566,6 @@ internal fun AgentChatInputBar(
                             color = hintColor,
                         )
                     }
-                    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
                     val composerInputTransformation = rememberComposerInputTransformation(
                         textFieldState = textFieldState,
                         tokens = composerState.inlineTokens,
