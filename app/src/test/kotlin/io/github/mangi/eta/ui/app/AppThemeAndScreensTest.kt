@@ -2,6 +2,8 @@ package io.github.mangi.eta.ui.app
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
@@ -14,14 +16,18 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
 import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.InterceptPlatformTextInput
@@ -64,8 +71,18 @@ import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.components.chat.AgentChatInputBar
+import io.github.mangi.eta.ui.components.chat.composer.composerScrollFade
+import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
+import io.github.mangi.eta.ui.model.AgentHomeAction
+import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.ComposerCallbacks
+import io.github.mangi.eta.ui.model.ComposerPopupStatus
+import io.github.mangi.eta.ui.model.ComposerPopupUiState
+import io.github.mangi.eta.ui.model.ComposerTriggerKind
+import io.github.mangi.eta.ui.model.ComposerUiState
+import io.github.mangi.eta.ui.model.TokenUsageUi
+import io.github.mangi.eta.ui.screens.home.AgentHomeScreen
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
@@ -239,6 +256,7 @@ class AppThemeAndScreensTest {
         val suggestion = "请展开讲讲。"
         val spaceHint = activity.getString(R.string.input_prediction_space_hint)
         var width by mutableIntStateOf(320)
+        var expanded by mutableStateOf(false)
         var prediction by mutableStateOf<String?>(null)
         var target: String? = null
         val callbacks = ComposerCallbacks(onPredictionTargetChanged = { target = it })
@@ -318,6 +336,7 @@ class AppThemeAndScreensTest {
                         CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides menu) {
                             AgentChatInputBar(
                                 conversationKey = "chat", input = "", isCompacting = false, isStreaming = false,
+                                expanded = expanded, onExpandedChange = { expanded = it },
                                 contextUsage = AgentContextUsageUi(null, null), showContextUsage = false,
                                 reasoningEffort = ReasoningEffort.OFF, availableReasoningEfforts = emptyList(),
                                 pendingImages = emptyList(), pendingFileReferences = emptyList(),
@@ -390,12 +409,17 @@ class AppThemeAndScreensTest {
             checkEditor(suggestion, hint = false)
             clear()
             val longSuggestion = "请列出每项修改的原因和影响。".repeat(15)
+            width = 232
             prediction = longSuggestion
             checkEditor("", hint = true)
             val layout = predictionLayout()
-            assertEquals(6, layout.lineCount)
+            assertEquals(10, layout.lineCount)
             assertTrue(layout.layoutInput.text.text.endsWith("… $spaceHint"))
             assertTrue(layout.placeholderRects.single() != null)
+            expanded = true
+            checkEditor("", hint = true)
+            assertEquals("$longSuggestion $spaceHint", predictionLayout().layoutInput.text.text)
+            expanded = false
             width = 128
             checkEditor("", hint = true)
             val narrow = predictionLayout()
@@ -406,6 +430,177 @@ class AppThemeAndScreensTest {
             assertEquals(TextRange(longSuggestion.length), field()[SemanticsProperties.TextSelectionRange])
             assertEquals(0, submits)
         } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun inputFadesOnlyOnEdgesWithMoreContent() = withComposerView { _, view, settle ->
+        lateinit var scroll: ScrollState
+        var contentHeight by mutableIntStateOf(80)
+        view.setContent {
+            scroll = rememberScrollState()
+            Box {
+                Box(Modifier.size(80.dp).composerScrollFade(scroll).verticalScroll(scroll)) {
+                    Box(Modifier.size(80.dp, contentHeight.dp).background(Color.Black))
+                }
+            }
+        }
+        fun checkEdges(top: Boolean, bottom: Boolean) {
+            settle()
+            val size = scroll.viewportSize
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            fun alpha(y: Int) = android.graphics.Color.alpha(bitmap.getPixel(size / 2, y))
+            assertEquals(255, alpha(size / 2))
+            assertEquals(top, alpha(0) < 128)
+            assertEquals(bottom, alpha(size - 1) < 128)
+            if (top) assertTrue(alpha(size / 10) in (alpha(0) + 1)..254)
+            if (bottom) assertTrue(alpha(size - 1 - size / 10) in (alpha(size - 1) + 1)..254)
+            bitmap.recycle()
+        }
+        checkEdges(top = false, bottom = false)
+        contentHeight = 240
+        checkEdges(top = false, bottom = true)
+        scroll.dispatchRawDelta(scroll.maxValue / 2f)
+        checkEdges(top = true, bottom = true)
+        scroll.dispatchRawDelta(scroll.maxValue.toFloat())
+        checkEdges(top = true, bottom = false)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    fun chatInputExpandsBelowTopBarAndKeepsSelectionAndActionsInPlace() = withComposerView { activity, view, settle ->
+        val density = activity.resources.displayMetrics.density
+        val conversationKey = "expanded-input"
+        val lines = (1..15).map { "第 $it 行，测试输入区域。" }
+        val draft = lines.joinToString("\n")
+        var height by mutableIntStateOf(740)
+        var width by mutableIntStateOf(360)
+        var state by mutableStateOf(
+            AgentChatHomeUiState(
+                messages = listOf(AgentMessageUi("reply", "回复", usage = TokenUsageUi(contextTokens = 128))),
+                input = "", isStreaming = false, thinkingEnabled = true,
+                reasoningEffort = ReasoningEffort.MEDIUM,
+                availableReasoningEfforts = listOf(ReasoningEffort.OFF, ReasoningEffort.MEDIUM),
+            ),
+        )
+        val submitted = mutableListOf<String>()
+        fun field() = collectSemanticsNodes(activity.window.decorView).single {
+            it.config.contains(SemanticsActions.SetText)
+        }
+        fun button(label: Int) = collectSemanticsNodes(activity.window.decorView, merged = true).single {
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(activity.getString(label)) == true
+        }
+        fun click(label: Int) {
+            assertTrue(button(label).config[SemanticsActions.OnClick].action!!.invoke())
+            settle()
+        }
+        fun type(text: String) {
+            assertTrue(field().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(text)))
+            settle()
+        }
+        try {
+            view.setContent {
+                AgentAppTheme(appearance = AppearanceSettings(), provideGlassHost = true) {
+                    HomeChatTheme {
+                        AgentHomeScreen(
+                            state = state, modelPickerState = AgentModelPickerUiState(),
+                            conversationKey = conversationKey, topInset = 72.dp,
+                            modifier = Modifier.size(width.dp, height.dp),
+                            onAction = { if (it is AgentHomeAction.SubmitMessage) submitted += it.text },
+                        )
+                    }
+                }
+            }
+            settle()
+            assertTrue(field().config[SemanticsActions.RequestFocus].action!!.invoke())
+            type(lines.take(9).joinToString("\n"))
+            val nineLines = field().boundsInRoot.height
+            type(lines.take(10).joinToString("\n"))
+            val tenLines = field().boundsInRoot.height
+            assertTrue(tenLines > nineLines)
+            type(draft)
+            assertEquals(tenLines, field().boundsInRoot.height, 1f)
+            assertTrue(field().config[SemanticsActions.SetSelection].action!!.invoke(4, 9, false))
+            settle()
+
+            val send = button(R.string.chat_send).boundsInRoot
+            val expand = button(R.string.chat_expand_input).boundsInRoot
+            click(R.string.chat_expand_input)
+            val enlarged = field().boundsInRoot
+            assertTrue(enlarged.height > tenLines)
+            assertTrue(enlarged.top / density in 72f..108f)
+            assertEquals(expand, button(R.string.chat_minimize_input).boundsInRoot)
+            assertEquals(send, button(R.string.chat_send).boundsInRoot)
+            assertEquals(TextRange(4, 9), field().config[SemanticsProperties.TextSelectionRange])
+            assertTrue(field().config[SemanticsProperties.Focused])
+            click(R.string.chat_minimize_input)
+            assertEquals(tenLines, field().boundsInRoot.height, 1f)
+            assertEquals(draft, field().config[SemanticsProperties.EditableText].text)
+            assertEquals(TextRange(4, 9), field().config[SemanticsProperties.TextSelectionRange])
+
+            click(R.string.chat_expand_input)
+            height = 420
+            settle()
+            assertEquals(enlarged.top, field().boundsInRoot.top, 1f)
+            assertEquals(send.top - 320 * density, button(R.string.chat_send).boundsInRoot.top, 1f)
+            val emptyPopup = ComposerPopupUiState(status = ComposerPopupStatus.EMPTY, triggerKind = ComposerTriggerKind.AT)
+            state = state.copy(composerState = ComposerUiState(popup = emptyPopup))
+            settle()
+            val popup = collectSemanticsNodes(activity.window.decorView).single { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "没有匹配的上下文引用" } == true
+            }
+            assertTrue(popup.boundsInRoot.height > 0f && popup.boundsInRoot.bottom < field().boundsInRoot.top)
+
+            state = state.copy(composerState = ComposerUiState(), isStreaming = true)
+            width = 320
+            settle()
+            val stop = button(R.string.chat_stop).boundsInRoot
+            assertTrue(stop.right <= button(R.string.chat_send).boundsInRoot.left)
+            assertEquals(send.width, button(R.string.chat_send).boundsInRoot.width, 1f)
+            state = state.copy(isStreaming = false)
+            settle()
+            click(R.string.chat_send)
+            assertEquals(listOf(draft), submitted)
+            assertEquals("", field().config[SemanticsProperties.EditableText].text)
+            assertTrue(field().boundsInRoot.height < nineLines)
+            click(R.string.chat_expand_input)
+            assertEquals(enlarged.top, field().boundsInRoot.top, 1f)
+        } finally {
+            BrowserSessionRegistry.requestRemove(conversationKey)
+        }
+    }
+
+    // 独立推进每个用例的帧时钟，避免布局和动画依赖前一个用例的窗口状态。
+    private fun withComposerView(block: (ComponentActivity, ComposeView, () -> Unit) -> Unit) {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        val activity = controller.get()
+        val looper = shadowOf(Looper.getMainLooper())
+        val clock = BroadcastFrameClock()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + clock)
+        val recomposer = Recomposer(scope.coroutineContext)
+        try {
+            scope.launch { recomposer.runRecomposeAndApplyChanges() }
+            val view = ComposeView(activity)
+            view.setParentCompositionContext(recomposer)
+            activity.setContentView(view)
+            controller.windowFocusChanged(true)
+            block(activity, view) {
+                repeat(6) {
+                    Snapshot.sendApplyNotifications()
+                    looper.idleFor(Duration.ofMillis(50))
+                    clock.sendFrame(SystemClock.uptimeMillis() * 1_000_000L)
+                    forceLayoutTree(activity.window.decorView)
+                    measureAndLayoutActivity(activity)
+                    looper.idle()
+                }
+            }
+        } finally {
+            recomposer.cancel()
+            scope.cancel()
             controller.pause().stop().destroy()
         }
     }

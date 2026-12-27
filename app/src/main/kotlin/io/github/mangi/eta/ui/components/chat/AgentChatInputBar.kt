@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.InterceptPlatformTextInput
@@ -101,6 +102,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
@@ -119,6 +121,7 @@ import io.github.mangi.eta.ui.components.chat.composer.ComposerGhostArgumentHint
 import io.github.mangi.eta.ui.components.chat.composer.ComposerTextFieldSyncEffect
 import io.github.mangi.eta.ui.components.chat.composer.PredictionInputConnection
 import io.github.mangi.eta.ui.components.chat.composer.composerHardwareKeyHandler
+import io.github.mangi.eta.ui.components.chat.composer.composerScrollFade
 import io.github.mangi.eta.ui.components.chat.composer.drawComposerInlineTokenPills
 import io.github.mangi.eta.ui.components.chat.composer.rememberComposerInputTransformation
 import io.github.mangi.eta.ui.components.chat.composer.rememberComposerOutputTransformation
@@ -160,7 +163,7 @@ import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
-private const val ComposerMaxLines = 6
+private const val CollapsedComposerMaxLines = 10
 private val SendButtonVisualSize = ChatInputActionIconSize
 private val SendIconSize = 16.dp
 private val StopIconSize = 13.dp
@@ -172,6 +175,8 @@ private val StopIconSize = 13.dp
 @Composable
 internal fun AgentChatInputBar(
     conversationKey: String? = null,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     input: String,
     isCompacting: Boolean,
     contextUsage: AgentContextUsageUi,
@@ -234,6 +239,7 @@ internal fun AgentChatInputBar(
                 textFieldState.text.toString().trim()
             }
             textFieldState.clearText()
+            onExpandedChange(false)
             onSubmit(toSubmit)
         },
         onResult = { recognized ->
@@ -430,12 +436,14 @@ internal fun AgentChatInputBar(
         )
         val inputShape = remember { GlassShape(24.dp) }
         var inputContainerTopPx by remember { mutableFloatStateOf(0f) }
+        // 展开后，附件、思考和上下文菜单停靠在操作行上方，避免被顶栏裁切。
+        val popupAnchor = Modifier.onGloballyPositioned { coordinates ->
+            inputContainerTopPx = coordinates.boundsInWindow().top
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .onGloballyPositioned { coordinates ->
-                    inputContainerTopPx = coordinates.boundsInWindow().top
-                },
+                .then(if (expanded) Modifier else popupAnchor),
         ) {
             Column(
                 modifier = Modifier
@@ -472,11 +480,15 @@ internal fun AgentChatInputBar(
                     )
                     .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
+                val textScrollState = rememberScrollState()
+                val maxLines = if (expanded) Int.MAX_VALUE else CollapsedComposerMaxLines
                 Box(
                     modifier = Modifier
+                        .weight(1f, fill = expanded)
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 36.dp)
-                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                        .composerScrollFade(textScrollState),
                     contentAlignment = Alignment.TopStart,
                 ) {
                     // 占位文字与输入正文共用同一行高，首字输入时基线不跳动。
@@ -490,7 +502,7 @@ internal fun AgentChatInputBar(
                         enter = fadeIn(tween(150)),
                         exit = ExitTransition.None,
                     ) {
-                        prediction?.let { InputPredictionHint(it, inputTextStyle) }
+                        prediction?.let { InputPredictionHint(it, inputTextStyle, maxLines) }
                     }
                     if (prediction == null && textFieldState.text.isBlank()) {
                         val hintColor by animateColorAsState(
@@ -520,7 +532,6 @@ internal fun AgentChatInputBar(
                             color = hintColor,
                         )
                     }
-                    val textScrollState = rememberScrollState()
                     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
                     val composerInputTransformation = rememberComposerInputTransformation(
                         textFieldState = textFieldState,
@@ -540,7 +551,7 @@ internal fun AgentChatInputBar(
                         BasicTextField(
                             state = textFieldState,
                             modifier = Modifier
-                                .then(if (prediction == null) Modifier.fillMaxWidth() else Modifier.matchParentSize())
+                                .then(if (expanded || prediction != null) Modifier.matchParentSize() else Modifier.fillMaxWidth())
                                 .appendTextContextMenuComponents {
                                     if (currentPrediction != null) {
                                         item(key = R.string.input_prediction_accept, label = acceptLabel) {
@@ -572,7 +583,7 @@ internal fun AgentChatInputBar(
                             cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
                             lineLimits = TextFieldLineLimits.MultiLine(
                                 minHeightInLines = 1,
-                                maxHeightInLines = ComposerMaxLines,
+                                maxHeightInLines = maxLines,
                             ),
                         )
                     }
@@ -586,12 +597,18 @@ internal fun AgentChatInputBar(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = ChatInputActionSize)
+                        .then(if (expanded) popupAnchor else Modifier),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                         if (isEditingMessage) {
                             IconButton(
-                                onClick = onCancelMessageEdit,
+                                onClick = {
+                                    onExpandedChange(false)
+                                    onCancelMessageEdit()
+                                },
                                 minWidth = ChatInputActionSize,
                                 minHeight = ChatInputActionSize,
                             ) {
@@ -620,20 +637,21 @@ internal fun AgentChatInputBar(
                             )
 
                             Spacer(modifier = Modifier.width(2.dp))
-
-                            if (availableReasoningEfforts.isNotEmpty()) {
-                                ThinkingEffortChip(
-                                    effort = reasoningEffort,
-                                    options = availableReasoningEfforts,
-                                    enabled = !isStreaming,
-                                    glassBackdrop = glassBackdrop,
-                                    inputContainerTopPx = inputContainerTopPx,
-                                    onEffortChange = onReasoningEffortChange,
-                                )
-                            }
                         }
 
-                        Spacer(modifier = Modifier.weight(1f))
+                        if (!isEditingMessage && availableReasoningEfforts.isNotEmpty()) {
+                            ThinkingEffortChip(
+                                effort = reasoningEffort,
+                                options = availableReasoningEfforts,
+                                enabled = !isStreaming,
+                                glassBackdrop = glassBackdrop,
+                                inputContainerTopPx = inputContainerTopPx,
+                                onEffortChange = onReasoningEffortChange,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
 
                         if (showContextUsage && contextUsage.contextTokens != null) {
                             AgentContextUsageButton(
@@ -644,6 +662,24 @@ internal fun AgentChatInputBar(
                             )
                             Spacer(modifier = Modifier.width(2.dp))
                         }
+
+                        IconButton(
+                            onClick = { onExpandedChange(!expanded) },
+                            minWidth = 34.dp,
+                            minHeight = 34.dp,
+                        ) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(
+                                    if (expanded) R.drawable.ic_minimize else R.drawable.ic_expand,
+                                ),
+                                contentDescription = stringResource(
+                                    if (expanded) R.string.chat_minimize_input else R.string.chat_expand_input,
+                                ),
+                                modifier = Modifier.size(20.dp),
+                                tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(2.dp))
 
                         if (recognitionEnabled) {
                             SpeechDictationButton(
@@ -664,6 +700,7 @@ internal fun AgentChatInputBar(
                                 }
                                 val submittedText = textFieldState.text.toString()
                                 textFieldState.clearText()
+                                onExpandedChange(false)
                                 if (interrupt) {
                                     onInterruptAndSubmit(submittedText)
                                 } else {
@@ -784,7 +821,7 @@ internal fun AgentChatInputBar(
 }
 
 @Composable
-private fun InputPredictionHint(prediction: String, inputStyle: TextStyle) {
+private fun InputPredictionHint(prediction: String, inputStyle: TextStyle, lineLimit: Int) {
     val colors = MiuixTheme.colorScheme
     val label = stringResource(R.string.input_prediction_space_hint)
     val labelStyle = MiuixTheme.textStyles.footnote2.copy(fontSize = 12.sp, lineHeight = 16.sp)
@@ -798,7 +835,7 @@ private fun InputPredictionHint(prediction: String, inputStyle: TextStyle) {
             label, labelStyle, maxLines = 2, constraints = constraints.offset(horizontal = -padding),
         )
         // 窄屏下提示可能折成两行，固定行高会让它伸出预览区。
-        val maxLines = ComposerMaxLines - (labelLayout.lineCount - 1)
+        val maxLines = lineLimit - (labelLayout.lineCount - 1)
         val style = if (labelLayout.lineCount == 1) inputStyle else inputStyle.copy(
             lineHeightStyle = EditorialLineHeightStyle.copy(mode = LineHeightStyle.Mode.PerLine),
         )
@@ -953,9 +990,17 @@ private fun ThinkingEffortChip(
                 modifier = Modifier.size(14.5.dp),
                 tint = contentColor,
             )
-            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = chipLabel,
+                // 窄屏同时显示停止和发送时，档位名放不下就只保留图标和完整的读屏说明。
+                modifier = Modifier.layout { measurable, constraints ->
+                    val label = measurable.measure(constraints.copy(maxWidth = Constraints.Infinity))
+                    if (label.width <= constraints.maxWidth) {
+                        layout(label.width, label.height) { label.placeRelative(0, 0) }
+                    } else {
+                        layout(0, 0) {}
+                    }
+                }.padding(start = 5.dp),
                 style = MiuixTheme.textStyles.footnote1.copy(
                     fontSize = 12.5.sp,
                     lineHeight = 16.sp,

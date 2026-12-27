@@ -1163,6 +1163,8 @@
   <string name="chat_eta_working">Eta is working…</string>
   <string name="chat_input_hint">Talk to Eta</string>
   <string name="chat_input_reply_hint">Reply to Eta</string>
+  <string name="chat_expand_input">Expand input</string>
+  <string name="chat_minimize_input">Collapse input</string>
   <string name="chat_stop">Stop</string>
   <string name="chat_send">Send</string>
   <string name="chat_reasoning_effort">Reasoning effort: %1$s</string>

@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastCoerceIn
 import io.github.mangi.eta.R
@@ -104,6 +106,7 @@ import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.layout.rememberFloatingBottomBarInsets
 import io.github.mangi.eta.ui.markdown.StreamingMarkdownStateCache
 import io.github.mangi.eta.ui.components.chat.composer.ComposerOverflowDockLayout
+import io.github.mangi.eta.ui.components.chat.composer.ComposerPanelMaxHeight
 import io.github.mangi.eta.ui.components.chat.composer.ComposerPopupOverlay
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
@@ -582,6 +585,7 @@ private fun AgentChatScaffold(
                     val isStreamingReplyText = isStreaming && visibleMessages.lastOrNull() is AgentMessageUi
                     AgentChatBottomBar(
                         conversationKey = conversationKey,
+                        topInset = topInset,
                         input = input,
                         imeAvoidanceEnabled = !isDrawerOpen,
                         isCompacting = isCompacting,
@@ -1473,6 +1477,7 @@ private fun SystemNoticeMessageUi.isTurnTerminalNotice(): Boolean =
 @Composable
 internal fun AgentChatBottomBar(
     imeAvoidanceEnabled: Boolean,
+    topInset: Dp,
     conversationKey: String? = null,
     input: String,
     isCompacting: Boolean,
@@ -1519,6 +1524,7 @@ internal fun AgentChatBottomBar(
     inputPrediction: String? = null,
 ) {
     val surface = MiuixTheme.colorScheme.surface
+    var inputExpanded by rememberSaveable(conversationKey) { mutableStateOf(false) }
     // 横向安全区统一由内层 horizontalCutoutPadding 按当前窗格归属侧消费，底部 Insets 仅取底边以避免三键横屏重复留白。
     val bottomBarInsets = bottomBarInsetsOverride ?: rememberFloatingBottomBarInsets(
         baseInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
@@ -1541,7 +1547,8 @@ internal fun AgentChatBottomBar(
                     isStreaming = isStreaming,
                     isStreamingReplyText = isStreamingReplyText,
                     isKeyboardVisible = isKeyboardVisible,
-                    hasInputDeckConflict = queuedMessages.isNotEmpty() ||
+                    hasInputDeckConflict = inputExpanded ||
+                        queuedMessages.isNotEmpty() ||
                         pendingImages.isNotEmpty() ||
                         pendingFileReferences.isNotEmpty() ||
                         messageEdit != null ||
@@ -1586,6 +1593,8 @@ internal fun AgentChatBottomBar(
                 ) {
                     AgentChatInputBar(
                         conversationKey = conversationKey,
+                        expanded = inputExpanded,
+                        onExpandedChange = { inputExpanded = it },
                         input = input,
                         isCompacting = isCompacting,
                         contextUsage = contextUsage,
@@ -1624,7 +1633,17 @@ internal fun AgentChatBottomBar(
                         glassBackdrop = glassBackdrop,
                         placeholderOverride = placeholderOverride,
                         inputPrediction = inputPrediction,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.layout { measurable, constraints ->
+                            // 只限制可用高度，避免把顶栏高度重复计入消息列表的底部留白。
+                            val available = constraints.offset(vertical = -topInset.roundToPx())
+                            val popupSpace = if (composerState.isPopupVisible) {
+                                min(available.maxHeight / 2, (ComposerPanelMaxHeight + ChatInputPopupMargin).roundToPx())
+                            } else {
+                                0
+                            }
+                            val bar = measurable.measure(available.offset(vertical = -popupSpace))
+                            layout(bar.width, bar.height) { bar.placeRelative(0, 0) }
+                        },
                     )
                 }
             }

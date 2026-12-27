@@ -48,27 +48,9 @@ Eta 使用 [RaTeX](https://github.com/erweixin/RaTeX)（`ratex-android`）原生
 
 Eta 的应用图标取材自 Google [AI Edge Gallery](https://github.com/google-ai-edge/gallery) 的应用图标，转换为 VectorDrawable 并保留安全留白，通知图标为其单色变体。AI Edge Gallery 采用 [Apache License 2.0](https://github.com/google-ai-edge/gallery/blob/main/LICENSE)。
 
-## Lucide Atom
+## Lucide 图标
 
-思考图标使用 [Lucide Atom](https://github.com/lucide-icons/lucide/blob/main/icons/atom.svg)，以本地 VectorDrawable 资源保存，不依赖 Lucide 图标库。该图标采用 ISC License：
-
-```text
-ISC License
-
-Copyright (c) 2026 Lucide Icons and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
+聊天输入框的思考、展开和收起按钮分别使用 Lucide 的 [Atom](https://github.com/lucide-icons/lucide/blob/main/icons/atom.svg)、[Expand](https://github.com/lucide-icons/lucide/blob/main/icons/expand.svg) 和 [Minimize](https://github.com/lucide-icons/lucide/blob/main/icons/minimize.svg)。三个图标均保存为本地 VectorDrawable，展开和收起图标调整了线宽。Lucide 采用 ISC 许可。Minimize 源自 Feather，另适用 MIT 许可。[许可全文](../app/src/main/assets/licenses/lucide-LICENSE.txt)随 APK 分发。
 
 ## Android Hidden API Bypass
 

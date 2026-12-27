@@ -26,12 +26,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -180,6 +185,36 @@ internal fun rememberComposerOutputTransformation(
         }
     }
 }
+
+/** 只遮罩可滚动的正文层，让文字和行内胶囊一起淡出，保留输入框的玻璃背景。 */
+internal fun Modifier.composerScrollFade(scrollState: ScrollState): Modifier = this
+    .graphicsLayer {
+        compositingStrategy = if (scrollState.maxValue > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    }
+    .drawWithCache {
+        val edge = minOf(16.dp.toPx(), size.height / 3f)
+        val strip = Size(size.width, edge)
+        val top = Brush.verticalGradient(listOf(Color.Black, Color.Transparent), endY = edge)
+        val bottom = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = size.height - edge)
+        onDrawWithContent {
+            drawContent()
+            if (edge <= 0f || scrollState.maxValue <= 0) return@onDrawWithContent
+            val above = scrollState.value
+            val below = scrollState.maxValue - above
+            if (above > 0) {
+                drawRect(top, size = strip, alpha = (above / edge).coerceAtMost(1f), blendMode = BlendMode.DstOut)
+            }
+            if (below > 0) {
+                drawRect(
+                    brush = bottom,
+                    topLeft = Offset(0f, size.height - edge),
+                    size = strip,
+                    alpha = (below / edge).coerceAtMost(1f),
+                    blendMode = BlendMode.DstOut,
+                )
+            }
+        }
+    }
 
 /**
  * 在 `BasicTextField` 背景绘制阶段，依据 [textLayoutResultProvider] 为每个有效内联 Token 绘制 `6.dp`

@@ -1155,6 +1155,8 @@
   <string name="chat_eta_working">Eta 正在执行…</string>
   <string name="chat_input_hint">和 Eta 聊聊</string>
   <string name="chat_input_reply_hint">回复 Eta</string>
+  <string name="chat_expand_input">展开输入框</string>
+  <string name="chat_minimize_input">收起输入框</string>
   <string name="chat_stop">停止</string>
   <string name="chat_send">发送</string>
   <string name="chat_reasoning_effort">思考强度，当前为 %1$s</string>
