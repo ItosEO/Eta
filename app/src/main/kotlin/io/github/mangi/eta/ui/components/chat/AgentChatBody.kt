@@ -100,6 +100,7 @@ import io.github.mangi.eta.ui.layout.rememberWindowWidthDp
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.repository.ConversationBranchBoundary
+import io.github.mangi.eta.ui.app.LocalGlassPageBackdrop
 import io.github.mangi.eta.ui.state.AgentConversationRevisionReducer
 import io.github.mangi.eta.ui.layout.MaxChatContentWidth
 import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
@@ -161,12 +162,14 @@ import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.roundToInt
 import java.util.Calendar
+import io.github.mangi.eta.ui.components.BarBackdropOverhang
 import io.github.mangi.eta.ui.components.CharacterAvatar
 import io.github.mangi.eta.ui.components.EtaMascotLogo
 import io.github.mangi.eta.ui.components.LocalAgentBrowserSession
 import io.github.mangi.eta.ui.components.LocalRoleplayChat
 import io.github.mangi.eta.ui.components.captureGlassBackdrop
 import io.github.mangi.eta.ui.components.color
+import io.github.mangi.eta.ui.components.progressiveTopBarBackdrop
 import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -485,6 +488,8 @@ internal fun AgentChatBody(
     }
 }
 
+private val ChatInputTopPadding = 12.dp
+
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun AgentChatScaffold(
@@ -564,12 +569,19 @@ private fun AgentChatScaffold(
         fixedBottomPadding = 10.dp,
     )
     var inputBarHeightPx by remember { mutableIntStateOf(0) }
+    // 顶栏的渐进模糊向下延伸，但不计入 Scaffold 返回的顶栏高度。
+    val inputTopMargin = if (topInset > 0.dp && progressiveTopBarBackdrop(LocalGlassPageBackdrop.current) != null) {
+        maxOf(ChatInputTopPadding, BarBackdropOverhang)
+    } else {
+        ChatInputTopPadding
+    }
 
     ComposerOverflowDockLayout(
         imeAvoidanceEnabled = !isDrawerOpen,
         bottomBarInsets = bottomBarInsets,
         anchorHeightPx = { inputBarHeightPx },
         topSafeInset = topInset,
+        topMargin = inputTopMargin,
         modifier = modifier,
         stageContent = {
             Scaffold(
@@ -585,7 +597,7 @@ private fun AgentChatScaffold(
                     val isStreamingReplyText = isStreaming && visibleMessages.lastOrNull() is AgentMessageUi
                     AgentChatBottomBar(
                         conversationKey = conversationKey,
-                        topInset = topInset,
+                        minInputTop = topInset + inputTopMargin,
                         input = input,
                         imeAvoidanceEnabled = !isDrawerOpen,
                         isCompacting = isCompacting,
@@ -1477,7 +1489,7 @@ private fun SystemNoticeMessageUi.isTurnTerminalNotice(): Boolean =
 @Composable
 internal fun AgentChatBottomBar(
     imeAvoidanceEnabled: Boolean,
-    topInset: Dp,
+    minInputTop: Dp,
     conversationKey: String? = null,
     input: String,
     isCompacting: Boolean,
@@ -1589,7 +1601,7 @@ internal fun AgentChatBottomBar(
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .windowInsetsPadding(bottomBarInsets)
-                        .padding(top = 12.dp, start = 14.dp, end = 14.dp, bottom = 10.dp),
+                        .padding(top = ChatInputTopPadding, start = 14.dp, end = 14.dp, bottom = 10.dp),
                 ) {
                     AgentChatInputBar(
                         conversationKey = conversationKey,
@@ -1634,8 +1646,9 @@ internal fun AgentChatBottomBar(
                         placeholderOverride = placeholderOverride,
                         inputPrediction = inputPrediction,
                         modifier = Modifier.layout { measurable, constraints ->
-                            // 只限制可用高度，避免把顶栏高度重复计入消息列表的底部留白。
-                            val available = constraints.offset(vertical = -topInset.roundToPx())
+                            // 外层已留出顶部内边距，只限制剩余高度，不增加消息列表的底部留白。
+                            val reservedTop = minInputTop.roundToPx() - ChatInputTopPadding.roundToPx()
+                            val available = constraints.offset(vertical = -reservedTop)
                             val popupSpace = if (composerState.isPopupVisible) {
                                 min(available.maxHeight / 2, (ComposerPanelMaxHeight + ChatInputPopupMargin).roundToPx())
                             } else {

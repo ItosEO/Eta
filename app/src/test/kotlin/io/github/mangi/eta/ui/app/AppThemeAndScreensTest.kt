@@ -70,8 +70,10 @@ import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
+import io.github.mangi.eta.ui.components.BarBackdropOverhang
 import io.github.mangi.eta.ui.components.chat.AgentChatInputBar
 import io.github.mangi.eta.ui.components.chat.composer.composerScrollFade
+import io.github.mangi.eta.ui.components.rememberGlassBackdrop
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
 import io.github.mangi.eta.ui.model.AgentContextUsageUi
 import io.github.mangi.eta.ui.model.AgentHomeAction
@@ -476,6 +478,8 @@ class AppThemeAndScreensTest {
         fun settle() = advanceFrames(8)
         val density = activity.resources.displayMetrics.density
         val conversationKey = "expanded-input"
+        val topInset = 72.dp
+        var appearance by mutableStateOf(AppearanceSettings())
         val lines = (1..15).map { "第 $it 行，测试输入区域。" }
         val draft = lines.joinToString("\n")
         var height by mutableIntStateOf(740)
@@ -492,6 +496,8 @@ class AppThemeAndScreensTest {
         fun field() = collectSemanticsNodes(activity.window.decorView).single {
             it.config.contains(SemanticsActions.SetText)
         }
+        // 正文上方还有容器的 8 dp 和编辑区的 5 dp 内边距，需检查外框上沿。
+        fun inputTopDp() = field().boundsInRoot.top / density - 8f - 5f
         fun button(label: Int) = collectSemanticsNodes(activity.window.decorView, merged = true).single {
             it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(activity.getString(label)) == true
         }
@@ -505,14 +511,16 @@ class AppThemeAndScreensTest {
         }
         try {
             view.setContent {
-                AgentAppTheme(appearance = AppearanceSettings(), provideGlassHost = true) {
-                    HomeChatTheme {
-                        AgentHomeScreen(
-                            state = state, modelPickerState = AgentModelPickerUiState(),
-                            conversationKey = conversationKey, topInset = 72.dp,
-                            modifier = Modifier.size(width.dp, height.dp),
-                            onAction = { if (it is AgentHomeAction.SubmitMessage) submitted += it.text },
-                        )
+                AgentAppTheme(appearance = appearance, provideGlassHost = true) {
+                    CompositionLocalProvider(LocalGlassPageBackdrop provides rememberGlassBackdrop()) {
+                        HomeChatTheme {
+                            AgentHomeScreen(
+                                state = state, modelPickerState = AgentModelPickerUiState(),
+                                conversationKey = conversationKey, topInset = topInset,
+                                modifier = Modifier.size(width.dp, height.dp),
+                                onAction = { if (it is AgentHomeAction.SubmitMessage) submitted += it.text },
+                            )
+                        }
                     }
                 }
             }
@@ -537,7 +545,7 @@ class AppThemeAndScreensTest {
             settle()
             val enlarged = field().boundsInRoot
             assertTrue(opening.height > tenLines && opening.height < enlarged.height)
-            assertTrue(enlarged.top / density in 72f..108f)
+            assertEquals((topInset + BarBackdropOverhang).value, inputTopDp(), 0.1f)
             assertEquals(expand, button(R.string.chat_minimize_input).boundsInRoot)
             assertEquals(send, button(R.string.chat_send).boundsInRoot)
             assertEquals(TextRange(4, 9), field().config[SemanticsProperties.TextSelectionRange])
@@ -605,6 +613,11 @@ class AppThemeAndScreensTest {
             settle()
             assertTrue(shortened > empty && shortened < tenLines)
             assertEquals(empty, field().boundsInRoot.height, 1f)
+
+            appearance = appearance.copy(progressiveBlurEnabled = false)
+            settle()
+            click(R.string.chat_expand_input)
+            assertEquals((topInset + 12.dp).value, inputTopDp(), 0.1f)
         } finally {
             BrowserSessionRegistry.requestRemove(conversationKey)
         }
