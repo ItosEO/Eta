@@ -156,6 +156,11 @@ internal class AppLaunchTools(
                     ?: Thread.sleep(millis)
             },
         )
+        if (verification.confirmed) {
+            AgentAccessibilityService.current()?.let { service ->
+                service.awaitUiSettle(service.currentUiActivitySequence(), "launch_app")
+            }
+        }
         logger.info(
             "Agent local tool action=launch_app outcome=${verification.launchStatus} " +
                 "canvas=$finalCanvas reason=$canvasReason display=$finalDisplayId " +
@@ -269,6 +274,9 @@ internal class AppLaunchTools(
             "virtual_create_failed"
         } else {
             launchPlan.reason
+        }
+        AgentAccessibilityService.current()?.let { service ->
+            service.awaitUiSettle(service.currentUiActivitySequence(), "open_uri")
         }
         logger.info("Agent local tool action=open_uri outcome=started canvas=$finalCanvas reason=$canvasReason")
         return JSONObject()

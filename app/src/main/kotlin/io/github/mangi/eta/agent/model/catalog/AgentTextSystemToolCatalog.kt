@@ -11,7 +11,7 @@ internal object AgentTextSystemToolCatalog {
                 AgentToolSchema.function(
                     name = "type_text",
                     description = "向输入框写入文本，结果会读回校验。默认 mode=replace 把整个输入框替换为 text，text 为空即清空；" +
-                        "mode=append 在当前光标处插入。指定 index 时写入该 editable 节点，不必先点击；不指定时写入当前输入焦点。" +
+                        "mode=append 在当前光标处插入。输入框已聚焦时直接省略 index 写入，避免受旧快照刷新影响；未聚焦时可指定 editable 节点的 index 直接写入，不必先点击。" +
                         "目标输入框已聚焦且需要回车提交时可设 submit=true。结果 submitted=false 时说明文本已写入但未提交，改为点击发送按钮，不要重复输入。" +
                         "中文、emoji、长文本都直接传入，无需借助剪贴板。",
                     parameters = JSONObject()
@@ -107,7 +107,7 @@ internal object AgentTextSystemToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "wait",
-                    description = "等待一段时间，让动画、网络加载或页面跳转完成。不要用它代替 wait_for_text/wait_for_package 的可验证等待。",
+                    description = "等待一段时间，让动画、网络加载或页面跳转完成；成功后会在 after 附带最新 UI 节点与 observation_id。不要用它代替 wait_for_text/wait_for_package 的可验证等待。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -125,7 +125,7 @@ internal object AgentTextSystemToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "wait_for_text",
-                    description = "等待当前屏幕出现指定文本或描述。after 已包含目标时无需等待。返回的匹配节点不能用于节点动作。",
+                    description = "等待当前屏幕出现指定文本或描述。after 已包含目标时无需等待。成功后从新的 after 取 observation_id 和 index，勿用 matched_node 操作。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -158,7 +158,7 @@ internal object AgentTextSystemToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "wait_for_package",
-                    description = "等待指定 Android package 到前台。launch_app 已返回 window_observed 或 after 已显示目标应用时无需等待。",
+                    description = "等待指定 Android package 到前台。launch_app 已返回 window_observed 或 after 已显示目标应用时无需等待。成功后可直接续用 after 中的节点。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(

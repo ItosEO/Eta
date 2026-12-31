@@ -82,16 +82,16 @@ internal object AgentPromptBuilder {
     )
 
     private val TERMINAL_AND_FILE_TOOL_NAMES =
-        AgentTerminalToolCatalog.names + AgentFileToolCatalog.names + "read_image"
+        AgentTerminalToolCatalog.names + AgentFileToolCatalog.names + setOf("read_image", "show_image")
 
     private val WEB_AND_BROWSER_TOOL_NAMES = setOf("web_search", "fetch_url", "browser_use")
 
     private const val GUI_TREE_GUIDE =
         "- 默认调用 observe_screen 获取 UI 树。目标缺失且 ui_tree_truncated=true 时，先提高 max_nodes。"
     private const val GUI_SCREENSHOT_GUIDE =
-        "- 空树时可能自动附图，screenshot.attached=true 时直接看图。节点不足以定位目标或任务依赖视觉内容且尚无图时，再传 include_screenshot=true（保持 include_ui_tree=true 同步刷新，禁止把新截图与旧节点混用）。"
+        "- 树为空或节点缺少文字语义时可能自动附图。screenshot.attached=true 时直接看图。需要视觉信息且尚无图时再传 include_screenshot=true（保持 include_ui_tree=true 同步刷新，禁止把新截图与旧节点混用）。"
     private const val GUI_AFTER_GUIDE =
-        "- 动作后先读 after。信息足够时直接续用其中的 observation_id 和 index，不要例行调用 observe_screen 或 wait。screen_changed=false 时先核对控件状态，勿原样重复动作。"
+        "- 启动、操作或等待后先读 after。信息足够时直接续用其中的 observation_id 和 index，不要例行调用 observe_screen 或 wait。screen_changed=false 时先核对控件状态，勿原样重复动作。"
 
     /**
      * 面向外部 MCP 客户端的自包含 GUI 操作规范（通过 `McpServerToolBridge.instructions` 下发）。
@@ -100,10 +100,10 @@ internal object AgentPromptBuilder {
     const val GUI_OPERATION_GUIDE =
         "GUI 操作规范：\n" +
             "$GUI_TREE_GUIDE\n$GUI_SCREENSHOT_GUIDE\n" +
-            "- 点击控件优先 tap_element，节点动作的 index 和 observation_id 必须来自同一次观察。无可用节点时用 tap_area 或 tap，标明 coordinate_space（看截图用 normalized 0–999，坐标来自 ui_nodes 用 screen）。输入文本直接用 type_text（指定 index 不必先点击，中文与长文本直接传入不经剪贴板）。scroll 方向表示要显示的内容方向（如 down 显示下方内容）。\n" +
+            "- 点击优先用 tap_element，节点动作的 index 和 observation_id 必须来自同一次观察。无可用节点时用 tap_area 或 tap，标明 coordinate_space（截图用 normalized 0–999，ui_nodes 用 screen）。输入文本直接用 type_text，已聚焦且需回车提交时可设 submit=true。scroll 方向表示要显示的内容方向。列表查找优先用页面自带的筛选或排序控件。\n" +
             "$GUI_AFTER_GUIDE 仅在需要等待特定文本或应用出现时用 wait_for_text/wait_for_package。\n" +
-            "- launch_app 与 open_uri 默认使用智能画布分流（display=auto）：目标应用已在主屏前台时直接操作主屏，跨应用任务优先在后台虚拟屏静默执行（observe_screen 返回 canvas=virtual）；仅在用户明确要求当面打开时设 display=main。后台到达付款确认/二维码/安全窗口或需用户查看接管时再调用 present_to_user，纯后台查询勿调用。\n" +
-            "- 同一手机的 GUI 阶段由 Runtime 排队独占，完成后调用 release_gui 主动释放；释放、用户接管、或返回 ACTION_OUTCOME_UNKNOWN / DIRECTION_MISMATCH / DISPLAY_UNAVAILABLE 后旧观察与坐标失效，必须重新观察或重启目标应用；返回无障碍不可用错误时动作未执行，不要改用坐标或 Shell 重放。"
+            "- launch_app 与 open_uri 默认按 display=auto 分流（目标已在主屏前台时操作主屏，跨应用任务优先后台虚拟屏，仅当用户明确要求当面打开时设 display=main）；到达付款、验证或需用户接管页面时调用 present_to_user。\n" +
+            "- 手机控制权由 Runtime 排队独占（仅在后续还要做耗时非 GUI 任务时中途调用 release_gui，直接回复结束会自动释放）；释放、用户接管或返回 ACTION_OUTCOME_UNKNOWN / DIRECTION_MISMATCH / DISPLAY_UNAVAILABLE 后旧观察失效，先重新观察；返回无障碍不可用错误时动作未执行，不要改用坐标或 Shell 重放。"
 
     fun buildInitialMessages(
         config: AgentModelClient.ModelConfig,
@@ -298,9 +298,9 @@ internal object AgentPromptBuilder {
             appendLine("<gui>")
             appendLine(GUI_TREE_GUIDE)
             appendLine(if (config.supportsImageInput) GUI_SCREENSHOT_GUIDE else "- 当前模型不接收图片，不要请求截图。")
-            appendLine("- 点击优先用 tap_element，无可用节点时再用 tap_area 或 tap。输入文本直接用 type_text（中文与长文本直接传入，不经剪贴板）。用户明确要求发送消息时直接完成发送，不追加二次确认。")
+            appendLine("- 点击优先用 tap_element，无可用节点时再用 tap_area 或 tap。输入文本直接用 type_text（中文与长文本直接传入）。列表查找优先用页面自带的筛选或排序控件。用户明确要求发送消息时直接完成，不追加二次确认。")
             appendLine(GUI_AFTER_GUIDE)
-            appendLine("- 跨应用任务默认在后台虚拟屏静默执行，仅在用户明确要求当面打开时设 display=main；后台到达付款、验证或安全页面时调用 present_to_user 交还用户。阶段完成后调用 release_gui；释放、用户接管或状态失配后先重新观察；无障碍不可用报错时动作未执行，不要改用坐标或 Shell 重放。")
+            appendLine("- 跨应用任务默认在后台虚拟屏静默执行（目标已在主屏前台时留在主屏，避免抽走当前页面），仅在用户明确要求当面打开时设 display=main；到达付款、验证或安全页面时调用 present_to_user。状态失配或用户接管后先重新观察；无障碍不可用报错时动作未执行，不要改用坐标或 Shell 重放。")
             appendLine("</gui>")
         }
 
@@ -324,7 +324,7 @@ internal object AgentPromptBuilder {
         appendLine("<terminal_and_files>")
         appendLine("- 双环境分工：android（默认）仅用于宿主系统命令（pm/am/cmd/dumpsys/settings/getprop/wm/logcat）；代码开发、Git、Python/Node、jq/rg/curl/sqlite3、依赖安装、编译、APK 分析（当前 apktool 不支持回编译）或操作 /workspace、/root 等 Linux 路径，终端与文件工具均显式传 environment=\"linux\"（ready=false 时提示用户在设置中安装，勿退回 android）。")
         appendLine("- 共享目录：Linux 的 /workspace、/workspace/mounts/<name>、/storage/emulated/0 与 Android 对应目录为 bind mount 同一文件夹，两端互通，禁止重复复制搬运。")
-        appendLine("- 工具分工：文件读写编辑与搜索优先用文件工具而非 Shell 拼命令；单次命令用 terminal，回复后继续运行用 terminal_job，跨任务服务用 terminal_daemon，查看本地图片用 read_image。")
+        appendLine("- 工具分工：文件读写编辑与搜索优先用文件工具而非 Shell 拼命令；单次命令用 terminal，回复后继续运行用 terminal_job，跨任务服务用 terminal_daemon，查看本地图片（仅模型可见）用 read_image，将本地图片展示到对话界面用 show_image。")
         appendLine("- Root：${rootInstructions(rootAvailable)}")
         if (executionContext != null) {
             appendLine()

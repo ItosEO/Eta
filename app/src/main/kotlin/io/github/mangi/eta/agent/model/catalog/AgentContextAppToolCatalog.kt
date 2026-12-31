@@ -20,7 +20,7 @@ internal object AgentContextAppToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "search_apps",
-                    description = "搜索手机上已安装的 Android 应用，返回应用名和包名。打开应用前如果不确定包名，先调用这个工具。",
+                    description = "按关键词检索手机上已安装的 Android 应用，返回应用名和包名。已知具体应用名时直接调用 launch_app(app_name=...)，无需先搜索；仅在不确定装了哪些相关应用或需按包名片段排查时调用。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -51,7 +51,7 @@ internal object AgentContextAppToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "launch_app",
-                    description = "启动一个已安装 Android 应用。优先提供 package_name，只有应用名时允许模糊匹配，匹配多个会返回候选而不会启动。ok=true 表示启动请求已提交。launch_status=window_observed 表示目标窗口已出现，无需再等。需要操作控件或状态为 unconfirmed 时先 observe_screen，不要直接重复启动。",
+                    description = "启动一个已安装 Android 应用，可直接传 app_name 或 package_name（匹配多个会返回候选而不会启动）。ok=true 表示启动请求已提交；launch_status=window_observed 时会尽量在 after 附带首屏节点与 observation_id，可直接续用操作；unconfirmed 时再 observe_screen 确认，不要重复启动。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -77,7 +77,7 @@ internal object AgentContextAppToolCatalog {
                                         .put("default", "auto")
                                         .put(
                                             "description",
-                                            "启动目标画布：auto（默认，跨应用任务优先在后台虚拟屏执行，不打断用户当前主屏）、virtual（显式在后台虚拟屏启动）、main（显式在物理主屏前台打开）。"
+                                            "启动目标画布：auto（默认，目标已在主屏前台时留在主屏，跨应用任务优先后台虚拟屏）、virtual（优先后台虚拟屏启动，目标已在主屏前台时仍留在主屏）、main（显式在物理主屏前台打开）。"
                                         )
                                 )
                         )
@@ -124,7 +124,7 @@ internal object AgentContextAppToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "observe_screen",
-                    description = "取得手机操作权并观察当前屏幕，其他会话占用时由 Runtime 等待。默认只返回前台应用、屏幕尺寸、observation_id 与可见 UI 节点。空树时可能自动附图，screenshot.attached=true 时直接看图。目标缺失且 ui_tree_truncated=true 时先提高 max_nodes。需要视觉信息且尚无图时再传 include_screenshot=true，保持 include_ui_tree=true，禁止把新截图与旧节点混用。动作返回的 after 足够时直接续用其中的 observation_id 和 index。阶段完成后调用 release_gui，释放或用户接管后必须重新观察。",
+                    description = "取得手机操作权并观察当前屏幕，其他会话占用时由 Runtime 等待。默认只返回前台应用、屏幕尺寸、observation_id 与可见 UI 节点。无文字语义时可能自动附图，screenshot.attached=true 时直接看图。目标缺失且 ui_tree_truncated=true 时先提高 max_nodes。需要视觉信息且尚无图时再传 include_screenshot=true，保持 include_ui_tree=true，禁止把新截图与旧节点混用。after 足够时直接续用其中的 observation_id 和 index。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -135,7 +135,7 @@ internal object AgentContextAppToolCatalog {
                                     JSONObject()
                                         .put("type", "boolean")
                                         .put("default", AgentScreenObservationContract.DEFAULT_INCLUDE_SCREENSHOT)
-                                        .put("description", "是否请求当前截图，默认 false。空树时仍可能自动附图。")
+                                        .put("description", "是否请求当前截图，默认 false。树为空或节点缺少文字语义时仍可能自动附图。")
                                 )
                                 .put(
                                     "include_ui_tree",
@@ -159,7 +159,7 @@ internal object AgentContextAppToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "release_gui",
-                    description = "结束当前手机操作阶段并释放操作权，让其他会话使用手机。纯思考、网页、Shell 或文件工作不需要继续占用手机。释放后旧观察、节点与坐标全部失效；再次操作前先 observe_screen。没有持有操作权时调用也会成功。",
+                    description = "主动结束当前手机操作阶段并释放操作权，让其他会话使用手机。仅在接下来还要继续执行耗时非 GUI 任务（如代码、网页或文件工作）时中途调用；如果下一步直接向用户回复并结束本轮，系统会自动释放，无需额外调用。释放后旧观察、节点与坐标全部失效；再次操作前先 observe_screen。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put("properties", JSONObject())
