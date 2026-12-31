@@ -14,9 +14,7 @@ internal object ScreenObservationMetadata {
     ): Boolean = requested && !accessibilityConnected && rootAvailable && !virtualDisplay
 
     /**
-     * 自动截图兜底判定：仅在主动 `observe_screen` 请求了节点树、未要求截图、
-     * 最终树为空或全部为无文本语义的空壳节点（如自绘地图/Canvas）、当前模型支持视觉
-     * 且当前前台包未在截屏屏蔽名单中时触发，避免动作后默认观测或纯文本模型误截屏。
+     * 主动观察与动作回读共用此规则。自绘界面可能有节点，但没有可用于定位的文字。
      */
     fun shouldAutoAttachScreenshot(
         includeScreenshotRequested: Boolean,
@@ -67,7 +65,7 @@ internal object ScreenObservationMetadata {
             .put("active", window?.active ?: JSONObject.NULL)
     }
 
-    fun uiTreeNote(status: String, screenshotAttached: Boolean): String {
+    fun uiTreeNote(status: String, screenshotAttached: Boolean, supportsImageInput: Boolean = true): String {
         val description = when (status) {
             "not_requested" -> "本次未请求节点树"
             "available" -> "节点树可用"
@@ -79,7 +77,7 @@ internal object ScreenObservationMetadata {
             "query_failed" -> "节点查询失败"
             else -> "无障碍服务不可用，当前没有节点读取通道"
         }
-        if (status == "not_requested" || status == "available") return description
+        if (status == "not_requested" || status == "available" || !supportsImageInput) return description
         return description + if (screenshotAttached) {
             "；可结合本次截图观察界面"
         } else {

@@ -124,7 +124,7 @@ internal object AgentContextAppToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "observe_screen",
-                    description = "取得手机操作权并观察当前屏幕；其他会话占用时由 Runtime 等待。默认只返回前台应用、屏幕尺寸、observation_id 与可见 UI 节点，不附截图。仅在节点为空、目标无法唯一识别、界面以 Canvas/地图/图片/二维码等视觉内容为主，或任务依赖颜色、图像、空间布局时，显式设置 include_screenshot=true；补截图时保持 include_ui_tree=true，以同一次新观察刷新节点和 observation_id，禁止把新截图与旧节点混用。节点动作必须原样携带同一次观察的 observation_id；树被截断但节点语义仍有效时，优先把 max_nodes 提高到 120 后重试。",
+                    description = "取得手机操作权并观察当前屏幕，其他会话占用时由 Runtime 等待。默认只返回前台应用、屏幕尺寸、observation_id 与可见 UI 节点。无文字语义时可能自动附图，screenshot.attached=true 时直接看图。目标缺失且 ui_tree_truncated=true 时先提高 max_nodes。需要视觉信息且尚无图时再传 include_screenshot=true，保持 include_ui_tree=true，禁止把新截图与旧节点混用。after 足够时直接续用其中的 observation_id 和 index。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -135,7 +135,7 @@ internal object AgentContextAppToolCatalog {
                                     JSONObject()
                                         .put("type", "boolean")
                                         .put("default", AgentScreenObservationContract.DEFAULT_INCLUDE_SCREENSHOT)
-                                        .put("description", "是否附加当前屏幕原图给模型，默认 false；仅在 UI 节点不足以完成任务时显式开启")
+                                        .put("description", "是否请求当前截图，默认 false。树为空或节点缺少文字语义时仍可能自动附图。")
                                 )
                                 .put(
                                     "include_ui_tree",

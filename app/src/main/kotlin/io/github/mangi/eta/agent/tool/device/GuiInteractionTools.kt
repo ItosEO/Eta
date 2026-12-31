@@ -71,7 +71,7 @@ internal class GuiInteractionTools(
             PublishedObservation(
                 elements = observation.elementObservation,
                 coordinateSpace = observation.coordinateSpace,
-                generation = generation.takeIf { JSONObject(observation.content).optBoolean("ok") },
+                generation = generation.takeIf { observation.metadata.optBoolean("ok") },
             ),
         )
         logger.debug {
@@ -88,7 +88,7 @@ internal class GuiInteractionTools(
     }
 
     /**
-     * 成功的 GUI 动作附带一次轻量观察：只读 UI 树、不截图。
+     * 成功的 GUI 动作附带精简节点，缺少文字语义时沿用主动观察的自动补图规则。
      * 模型据此确认动作生效并直接用新的 observation_id 继续操作，不必再单独 observe_screen；
      * 失败或结果未知的动作不附带，保持"先重新观察"的既有约束。
      */
@@ -101,11 +101,12 @@ internal class GuiInteractionTools(
             val displayId = currentActiveDisplayId()
             screenObservationProvider?.invoke(AFTER_ACTION_OPTIONS)
                 ?: deviceController.observe(
-                    includeScreenshot = false,
-                    includeUiTree = true,
+                    includeScreenshot = AFTER_ACTION_OPTIONS.includeScreenshot,
+                    includeUiTree = AFTER_ACTION_OPTIONS.includeUiTree,
                     maxNodes = AFTER_ACTION_OPTIONS.maxNodes,
                     displayId = displayId,
                     allowAutoScreenshotFallback = true,
+                    forAfterAction = true,
                 )
         }.getOrElse { throwable ->
             clearObservation()
@@ -113,12 +114,11 @@ internal class GuiInteractionTools(
             if (throwable is AgentRunCancelledException) throw throwable
             logger.debug { "Agent local tool after-action observation failed: type=${throwable.javaClass.simpleName}" }
             RootShellDeviceController.Observation(
-                content = JSONObject()
+                metadata = JSONObject()
                     .put("ok", false)
                     .put("ui_tree_status", "query_failed")
                     .put("code", if (throwable is ActiveDisplayUnavailableException) "DISPLAY_UNAVAILABLE" else "OBSERVATION_FAILED")
-                    .put("ui_tree_note", "动作已执行，但后续观察失败；旧节点与坐标已失效，请先重新观察，不要重复动作")
-                    .toString(),
+                    .put("ui_tree_note", "动作已执行，但后续观察失败；旧节点与坐标已失效，请先重新观察，不要重复动作"),
                 image = null,
                 coordinateSpace = null,
                 elementObservation = null,
@@ -581,7 +581,7 @@ internal class GuiInteractionTools(
                 errorResult("NO_OBSERVATION", "请先调用 observe_screen 获取 UI 节点")
             ObservationReferencePolicy.Status.ID_REQUIRED -> errorResult(
                 "OBSERVATION_ID_REQUIRED",
-                "节点动作必须携带同一次 observe_screen 返回的 observation_id",
+                "从最新的 observe_screen 或 after 取出与 index 配对的 observation_id",
             )
             ObservationReferencePolicy.Status.STALE -> errorResult(
                 "STALE_OBSERVATION",

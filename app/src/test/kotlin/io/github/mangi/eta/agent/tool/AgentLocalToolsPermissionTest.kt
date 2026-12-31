@@ -479,11 +479,10 @@ class AgentLocalToolsPermissionTest {
             guiControl = control,
             screenObservationProvider = {
                 RootShellDeviceController.Observation(
-                    content = JSONObject()
+                    metadata = JSONObject()
                         .put("ok", true)
                         .put("ui_tree_status", "empty")
-                        .put("ui_tree_note", "节点树无有效元素，已自动附带当前截图兜底")
-                        .toString(),
+                        .put("ui_tree_note", "节点树无有效元素，已自动附带当前截图兜底"),
                     image = fallbackImage,
                     elementObservation = null,
                     coordinateSpace = RootShellDeviceController.CoordinateSpace(
@@ -583,7 +582,7 @@ class AgentLocalToolsPermissionTest {
             maxNodes = 60,
             truncated = false,
         )
-        val content = JSONObject()
+        val metadata = JSONObject()
             .put("ok", true)
             .put("tool", "observe_screen")
             .put("observation_id", observationId)
@@ -593,9 +592,8 @@ class AgentLocalToolsPermissionTest {
                     .put("requested", screenshotRequested)
                     .put("attached", image != null),
             )
-            .toString()
         return RootShellDeviceController.Observation(
-            content = content,
+            metadata = metadata,
             image = image,
             elementObservation = elementObservation,
             coordinateSpace = image?.let {

@@ -12,7 +12,7 @@ internal object AgentTextSystemToolCatalog {
                     name = "type_text",
                     description = "向输入框写入文本，结果会读回校验。默认 mode=replace 把整个输入框替换为 text，text 为空即清空；" +
                         "mode=append 在当前光标处插入。输入框已聚焦时直接省略 index 写入，避免受旧快照刷新影响；未聚焦时可指定 editable 节点的 index 直接写入，不必先点击。" +
-                        "submit=true 写入后按输入法回车，用于搜索、发送；结果 submitted=false 时说明文本已写入但未提交，改为点击发送按钮，不要重复输入。" +
+                        "目标输入框已聚焦且需要回车提交时可设 submit=true。结果 submitted=false 时说明文本已写入但未提交，改为点击发送按钮，不要重复输入。" +
                         "中文、emoji、长文本都直接传入，无需借助剪贴板。",
                     parameters = JSONObject()
                         .put("type", "object")
@@ -31,7 +31,7 @@ internal object AgentTextSystemToolCatalog {
                                     "index",
                                     JSONObject()
                                         .put("type", "integer")
-                                        .put("description", "可选，editable 节点 index；仅 replace 可用，必须同时传入同一次观察的 observation_id。"),
+                                        .put("description", "可选，仅 replace 可用。使用最新 observe_screen 或 after 中的 editable 节点 index，同时传入同一次观察的 observation_id。"),
                                 )
                                 .put(
                                     "observation_id",
@@ -125,7 +125,7 @@ internal object AgentTextSystemToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "wait_for_text",
-                    description = "等待当前屏幕出现指定文本或描述，适合点击后确认页面已到达、列表加载完成、弹窗出现；成功后会在 after 附带最新 UI 节点与 observation_id，可直接续用。",
+                    description = "等待当前屏幕出现指定文本或描述。after 已包含目标时无需等待。成功后从新的 after 取 observation_id 和 index，勿用 matched_node 操作。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(
@@ -158,7 +158,7 @@ internal object AgentTextSystemToolCatalog {
             .put(
                 AgentToolSchema.function(
                     name = "wait_for_package",
-                    description = "等待指定 Android package 到前台，适合 launch_app/open_uri 后确认目标应用已打开；成功后会在 after 附带最新 UI 节点与 observation_id，可直接续用。",
+                    description = "等待指定 Android package 到前台。launch_app 已返回 window_observed 或 after 已显示目标应用时无需等待。成功后可直接续用 after 中的节点。",
                     parameters = JSONObject()
                         .put("type", "object")
                         .put(

@@ -47,8 +47,7 @@ class AgentAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val screenshotCapturer = AccessibilityScreenshotCapturer(this, SCREENSHOT_EXECUTOR)
-    private val windowChangeLock = ReentrantLock()
-    private val windowChanged = windowChangeLock.newCondition()
+    private val windowChanges = UiSettleGate()
     private val scrollEventLock = ReentrantLock()
     private val scrollEventArrived = scrollEventLock.newCondition()
     private val scrollActionLock = ReentrantLock()
@@ -99,7 +98,8 @@ class AgentAccessibilityService : AccessibilityService() {
         serviceToken = SERVICE_TOKENS.incrementAndGet()
         scrollEventObservationGate.clear()
         windowContentGenerations.clear()
-        signalWindowChanged()
+        windowChanges.recordActivity()
+        uiSettleGate.recordActivity()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -114,19 +114,19 @@ class AgentAccessibilityService : AccessibilityService() {
                 } else {
                     bumpWindowContentGeneration(event.windowId)
                 }
-                uiSettleGate.recordActivity()
-                signalWindowChanged()
+                uiSettleGate.recordActivity(displayId = event.displayId)
+                windowChanges.recordActivity(displayId = event.displayId)
             }
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 bumpWindowContentGeneration(event.windowId)
-                uiSettleGate.recordActivity()
+                uiSettleGate.recordActivity(displayId = event.displayId, windowId = event.windowId)
                 observeScrollEvent(event)
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
                 bumpWindowContentGeneration(event.windowId)
-                uiSettleGate.recordActivity()
+                uiSettleGate.recordActivity(displayId = event.displayId, windowId = event.windowId)
             }
         }
     }
@@ -153,6 +153,7 @@ class AgentAccessibilityService : AccessibilityService() {
         val deadline = startedAt + timeoutMillis.coerceIn(1L, 3_000L)
         val retryDeadline = minOf(deadline, startedAt + 850L)
         while (true) {
+            val sequence = uiSettleGate.currentSequence()
             val result = queryExecutor.query(
                 (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L),
                 isActive = { instance === this && connectionToken == serviceToken },
@@ -195,7 +196,7 @@ class AgentAccessibilityService : AccessibilityService() {
                 return observation
             }
             try {
-                Thread.sleep(minOf(120L, remaining))
+                uiSettleGate.awaitChange(sequence, displayId, minOf(120L, remaining), observation.window?.windowId)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return NodeSnapshotObservation(NodeSnapshotStatus.TIMEOUT)
@@ -275,8 +276,15 @@ class AgentAccessibilityService : AccessibilityService() {
         displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): List<UiNode> = captureNodeSnapshot(maxNodes, displayId)?.nodes.orEmpty()
 
-    fun currentPackageName(displayId: Int = android.view.Display.DEFAULT_DISPLAY): String? =
-        observeNodeSnapshot(maxNodes = 1, displayId = displayId, includeNodes = false).window?.packageName
+    fun currentPackageName(
+        displayId: Int = android.view.Display.DEFAULT_DISPLAY,
+        timeoutMillis: Long = 3_000L,
+    ): String? = observeNodeSnapshot(
+        maxNodes = 1,
+        displayId = displayId,
+        includeNodes = false,
+        timeoutMillis = timeoutMillis,
+    ).window?.packageName
 
     fun displaySize(displayId: Int = android.view.Display.DEFAULT_DISPLAY): Pair<Int, Int>? = runCatching {
         if (displayId != android.view.Display.DEFAULT_DISPLAY) {
@@ -365,6 +373,7 @@ class AgentAccessibilityService : AccessibilityService() {
         val deadline = startedAt + timeoutMillis.coerceIn(200L, 2_000L)
         var absentSince = 0L
         do {
+            val sequence = windowChanges.currentSequence()
             val now = SystemClock.elapsedRealtime()
             when (packageWindowVisibility(packageName)) {
                 PackageWindowVisibility.VISIBLE,
@@ -381,37 +390,34 @@ class AgentAccessibilityService : AccessibilityService() {
             }
             val remainingMillis = deadline - SystemClock.elapsedRealtime()
             if (remainingMillis > 0L) {
-                awaitWindowChanged(remainingMillis.coerceAtMost(WINDOW_POLL_FALLBACK_MS))
+                try {
+                    windowChanges.awaitChange(
+                        sequence,
+                        android.view.Display.DEFAULT_DISPLAY,
+                        remainingMillis.coerceAtMost(WINDOW_POLL_FALLBACK_MS),
+                    )
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
             }
         } while (SystemClock.elapsedRealtime() < deadline)
         return false
     }
 
+    internal fun currentWindowSequence(): Long = windowChanges.currentSequence()
+
+    internal fun awaitWindowChange(sinceSequence: Long, displayId: Int, timeoutMillis: Long) =
+        windowChanges.awaitChange(sinceSequence, displayId, timeoutMillis)
+
     internal fun currentUiActivitySequence(): Long = uiSettleGate.currentSequence()
+
+    internal fun awaitUiChange(sinceSequence: Long, displayId: Int, windowId: Int?, timeoutMillis: Long) =
+        uiSettleGate.awaitChange(sinceSequence, displayId, timeoutMillis, windowId)
 
     internal fun awaitUiSettle(sinceSequence: Long, tool: String): Long {
         if (Looper.myLooper() == Looper.getMainLooper()) return 0L
         return uiSettleGate.awaitSettled(sinceSequence, UiSettleProfile.forTool(tool))
-    }
-
-    private fun signalWindowChanged() {
-        windowChangeLock.lock()
-        try {
-            windowChanged.signalAll()
-        } finally {
-            windowChangeLock.unlock()
-        }
-    }
-
-    private fun awaitWindowChanged(timeoutMillis: Long) {
-        windowChangeLock.lock()
-        try {
-            windowChanged.await(timeoutMillis, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        } finally {
-            windowChangeLock.unlock()
-        }
     }
 
     private fun observeScrollEvent(event: AccessibilityEvent) {
