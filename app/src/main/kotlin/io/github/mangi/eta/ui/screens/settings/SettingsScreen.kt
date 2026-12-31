@@ -512,6 +512,11 @@ private fun SettingsPageContent(
                     holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.ConversationTitleSettings),
                 )
                 ArrowPreference(
+                    title = stringResource(R.string.input_prediction_title),
+                    onClick = { onNavigate(AppRoute.InputPredictionSettings) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.InputPredictionSettings),
+                )
+                ArrowPreference(
                     title = stringResource(R.string.mind_studio_title),
                     summary = stringResource(R.string.mind_settings_entry_summary),
                     endActions = {
@@ -891,6 +896,7 @@ private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
     -> AppRoute.ModelProviders
 
     AppRoute.ConversationTitleSettings -> AppRoute.ConversationTitleSettings
+    AppRoute.InputPredictionSettings -> AppRoute.InputPredictionSettings
     AppRoute.Memory -> AppRoute.Memory
     AppRoute.Skills -> AppRoute.Skills
 
